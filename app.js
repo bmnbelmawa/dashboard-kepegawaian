@@ -186,7 +186,8 @@
         sel.value = S.filters[key] || '';
         if (key === 'kedudukan') show(sel, (m.options.kedudukan || []).length > 0);
       };
-      ['unit', 'status', 'kedudukan', 'jenis_jabatan', 'ruang'].forEach(fill);
+      ['eselon1', 'satker', 'unit', 'status', 'kedudukan', 'jenis_jabatan', 'ruang'].forEach(fill);
+      ['eselon1', 'satker'].forEach(function (k) { var sel = document.querySelector('#filters select[data-f="' + k + '"]'); show(sel, (m.options[k] || []).length > 1); });
     }).catch(function (err) { toast(err.message); });
   }
 
@@ -335,7 +336,8 @@
     var penBox = card('Proyeksi pensiun per tahun', 'Indikatif, berdasarkan BUP', c.pensiunPerTahun, { na: av.tgl_lahir ? null : 'Butuh data tanggal lahir.' });
     if (av.tgl_lahir) bar(penBox, c.pensiunPerTahun, { color: COLORS.s2 });
 
-    bar(card('Unit organisasi', null, c.unit, { wide: true, height: Math.max(220, c.unit.length * 28 + 40) }), c.unit, { horizontal: true });
+    if (av.satker && c.satker.length > 1) bar(card('Satker', null, c.satker, { wide: true, height: Math.max(220, c.satker.length * 28 + 40) }), c.satker, { horizontal: true });
+    bar(card('Unit organisasi', /^Lainnya/.test((c.unit[c.unit.length - 1] || {}).label || '') ? '24 unit terbesar + lainnya' : null, c.unit, { wide: true, height: Math.max(220, c.unit.length * 28 + 40) }), c.unit, { horizontal: true });
 
     if (d.trend && d.trend.length >= 2) {
       var tBox = card('Tren jumlah pegawai', 'Per impor data (seluruh satker, tanpa filter)', d.trend.map(function (t) { return { label: t.waktu, value: t.jumlah }; }), { wide: true });
@@ -388,25 +390,31 @@
   /* ================= IMPOR ================= */
   var FIELD_DEF = [
     ['nip', 'NIP', ['nip', 'nipbaru', 'nip18', 'nomorindukpegawai'], true, 'Dipakai untuk menurunkan tgl lahir, TMT CPNS, JK bila kolomnya tidak ada'],
-    ['nama', 'Nama', ['nama', 'namalengkap', 'namapegawai'], true],
+    ['nama', 'Nama', ['namapegawai', 'nama', 'namalengkap'], true],
+    ['gelar_depan', 'Gelar depan', ['gelardepan'], false, 'Digabung ke nama, tidak disimpan terpisah'],
+    ['gelar_belakang', 'Gelar belakang', ['gelarbelakang'], false, 'Digabung ke nama, tidak disimpan terpisah'],
     ['status', 'Jenis pegawai (PNS/PPPK)', ['jenispegawai', 'statuspegawai', 'statuskepegawaian', 'status', 'jenisasn']],
     ['kedudukan', 'Kedudukan PNS', ['kedudukanpns', 'kedudukan', 'kedudukanhukum']],
-    ['golongan', 'Golongan', ['golongan', 'golonganruang', 'golru', 'gol', 'pangkatgolongan', 'pangkat']],
+    ['golongan', 'Golongan', ['namagolongan', 'golongan', 'golonganruang', 'golru', 'gol', 'pangkatgolongan'], false, 'Golongan romawi saja (mis. IX) dianggap PPPK bila tidak ada kolom jenis pegawai'],
     ['tmt_gol', 'TMT Golongan', ['tmtgolongan', 'tmtgol', 'tmtpangkat']],
     ['jabatan', 'Jabatan', ['jabatan', 'namajabatan']],
     ['jenis_jabatan', 'Jenis jabatan', ['jenisjabatan']],
     ['jenjang', 'Jenjang jabatan', ['jenjangjabatan', 'jenjang']],
     ['tmt_jabatan', 'TMT Jabatan', ['tmtjabatan']],
     ['kelas_jabatan', 'Kelas jabatan', ['kelasjabatan', 'kelas']],
-    ['unit_kerja', 'Unit organisasi', ['unitorganisasi', 'unitkerja', 'unor', 'satuankerja', 'unit']],
+    ['unit_kerja', 'Unit organisasi', ['namaunor', 'unitorganisasi', 'unitkerja', 'unor', 'unit']],
+    ['satker', 'Satker', ['namasatker', 'satker', 'satuankerja']],
+    ['eselon1', 'Unit eselon I', ['eselon1', 'uniteselon1', 'eseloni']],
     ['unor_induk', 'Unor induk', ['unorinduk', 'unitinduk']],
     ['jk', 'Jenis kelamin', ['jeniskelamin', 'jk', 'kelamin', 'gender']],
-    ['tgl_lahir', 'Tanggal lahir', ['tanggallahir', 'tgllahir', 'tgllhr', 'tanggallhr']],
+    ['tgl_lahir', 'Tanggal lahir', ['tgllahir', 'tanggallahir', 'tgllhr', 'tanggallhr']],
     ['tmt_cpns', 'TMT CPNS / pengangkatan', ['tmtcpns', 'tmtpengangkatan', 'tmtasn']],
     ['pendidikan', 'Pendidikan terakhir', ['pendidikanterakhir', 'tingkatpendidikan', 'jenjangpendidikan', 'pendidikan']],
     ['jurusan', 'Jurusan / prodi', ['jurusan', 'programstudi', 'prodi', 'namapendidikan']]
   ];
-  var SENSITIVE = { nip: 1, nama: 1, tgl_lahir: 1, jk: 1 };
+  var SENSITIVE = { nip: 1, nama: 1, tgl_lahir: 1, jk: 1, gelar_depan: 1, gelar_belakang: 1 };
+  /** Kolom yang TIDAK PERNAH boleh dikirim ke server, walau dipilih di pemetaan. */
+  var BLOCKED = /^(nik|noktp|ktp|email|surel|nomorhp|nohp|hp|telepon|notelp|telp|nomortelepon|alamat|tempatlahir|npwp|norekening|rekening|nokk|bpjs|agama|statusperkawinan)$/;
   var DATE_FIELDS = { tgl_lahir: 1, tmt_cpns: 1, tmt_gol: 1, tmt_jabatan: 1 };
   var normH = function (s) { return String(s || '').toLowerCase().replace(/[^a-z0-9]/g, ''); };
 
@@ -469,6 +477,7 @@
   function autoMap(headers) {
     var map = {}, used = {};
     var nh = headers.map(normH);
+    nh.forEach(function (x, j) { if (BLOCKED.test(x)) used[j] = 1; });
     FIELD_DEF.forEach(function (f) { // pencocokan persis
       for (var s = 0; s < f[2].length && map[f[0]] == null; s++) {
         var idx = nh.indexOf(f[2][s]);
@@ -520,7 +529,7 @@
     append(t, h('thead', {}, h('tr', {}, h('th', { text: 'Data di dashboard' }), h('th', { text: 'Kolom di file' }), h('th', { text: 'Contoh (disamarkan)' }), h('th', { text: 'Catatan' }))));
     var tb = h('tbody');
     FIELD_DEF.forEach(function (f) {
-      var sel = h('select', { 'data-field': f[0] }, h('option', { value: '', text: '— tidak ada —' }), p.headers.map(function (hd, j) { return hd ? h('option', { value: String(j), text: hd }) : null; }));
+      var sel = h('select', { 'data-field': f[0] }, h('option', { value: '', text: '— tidak ada —' }), p.headers.map(function (hd, j) { return hd && !BLOCKED.test(normH(hd)) ? h('option', { value: String(j), text: hd }) : null; }));
       sel.value = map[f[0]] != null ? String(map[f[0]]) : '';
       var sample = h('td', { class: 'muted' });
       var note = f[4] || (f[3] ? 'Wajib' : (DATE_FIELDS[f[0]] && ['tgl_lahir', 'tmt_cpns'].indexOf(f[0]) >= 0 ? 'Bila kosong, diambil dari NIP' : (f[0] === 'jk' ? 'Bila kosong, diambil dari NIP' : '')));
@@ -535,6 +544,13 @@
       tb.appendChild(h('tr', {}, h('td', {}, h('b', { text: f[1] })), h('td', {}, sel), sample, h('td', { class: 'hint', text: note })));
     });
     t.appendChild(tb);
+    var mappedIdx = {}; Object.keys(map).forEach(function (k) { if (map[k] != null) mappedIdx[map[k]] = 1; });
+    var ignored = p.headers.filter(function (hd, j) { return hd && !mappedIdx[j]; });
+    var blocked = p.headers.filter(function (hd) { return BLOCKED.test(normH(hd)); });
+    var info = h('tr', {}, h('td', { colspan: 4, class: 'hint' },
+      ignored.length ? 'Kolom yang tidak diimpor (tidak dikirim ke server): ' + ignored.join(', ') + '.' : '',
+      blocked.length ? h('div', {}, h('b', { text: 'Kolom data pribadi berikut selalu diblokir: ' + blocked.join(', ') + '.' })) : null));
+    tb.appendChild(info);
     show($('mapArea'), true); show($('drop'), false);
   }
 
@@ -548,9 +564,13 @@
     P.dataRows.forEach(function (ri) {
       var o = {};
       FIELD_DEF.forEach(function (f) {
-        var j = P.map[f[0]]; if (j == null) return;
+        var j = P.map[f[0]]; if (j == null || BLOCKED.test(normH(P.p.headers[j]))) return;
         var c = cellText(P.p, ri, j, f[0]); o[f[0]] = c.v; if (c.numeric) numericNip++;
       });
+      if (o.gelar_depan || o.gelar_belakang) {
+        o.nama = [o.gelar_depan, o.nama].filter(Boolean).join(' ') + (o.gelar_belakang ? ', ' + o.gelar_belakang : '');
+      }
+      delete o.gelar_depan; delete o.gelar_belakang;
       if (o.nama || o.nip) rows.push(o);
     });
     var warnNip = numericNip && rows.some(function (r) { return r.nip && r.nip.replace(/\D/g, '').length !== 18; });

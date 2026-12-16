@@ -30,7 +30,8 @@ var SH = { DATA: 'DATA_PEGAWAI', USERS: 'USERS', AUDIT: 'AUDIT_LOG', CONFIG: 'CO
 
 /** Kolom data yang disimpan — HANYA ini. Kolom lain dari Excel dibuang. */
 var FIELDS = ['nip', 'nama', 'jk', 'tgl_lahir', 'status', 'kedudukan', 'golongan', 'tmt_gol', 'jabatan',
-  'jenis_jabatan', 'jenjang', 'tmt_jabatan', 'pendidikan', 'jurusan', 'tmt_cpns', 'unit_kerja', 'unor_induk', 'kelas_jabatan'];
+  'jenis_jabatan', 'jenjang', 'tmt_jabatan', 'pendidikan', 'jurusan', 'tmt_cpns', 'unit_kerja', 'unor_induk', 'kelas_jabatan',
+  'satker', 'eselon1'];
 var DATA_COLS = 'A:' + String.fromCharCode(64 + FIELDS.length);
 
 var USER_HEADERS = ['username', 'nama', 'email', 'role', 'salt', 'hash', 'active', 'must_change', 'created', 'last_login'];
@@ -522,7 +523,8 @@ function computeDashboard_(recs, now, cfg) {
     asOf: fmtDate_(now),
     available: {
       pendidikan: has('pendidikan'), tmt_gol: has('tmt_gol'), tgl_lahir: has('tgl_lahir'), tmt_cpns: has('tmt_cpns'),
-      tmt_jabatan: jabCount > 0, kelas_jabatan: kelasArr.length > 0, kedudukan: has('kedudukan', '-')
+      tmt_jabatan: jabCount > 0, kelas_jabatan: kelasArr.length > 0, kedudukan: has('kedudukan', '-'),
+      satker: recs.some(function (r) { return r.satker; })
     },
     kpi: {
       total: n,
@@ -544,7 +546,8 @@ function computeDashboard_(recs, now, cfg) {
       pendidikan: ordered_(countBy_(recs, 'pendidikan'), PEND_ORDER),
       jenisJabatan: ordered_(countBy_(recs, 'jenis_jabatan'), JJ_ORDER),
       status: ordered_(byStatus, STATUS_ORDER),
-      unit: sortedDesc_(countBy_(recs, 'unit_kerja')),
+      unit: topN_(sortedDesc_(countBy_(recs, 'unit_kerja')), 25),
+      satker: topN_(sortedDesc_(countBy_(recs.filter(function (r) { return r.satker; }), 'satker')), 25),
       piramida: piramida,
       usiaUnknown: ageUnknown,
       masaKerja: mkBins,
@@ -610,6 +613,8 @@ function applyFilters_(recs, f) {
     if (f.jk && r.jk !== f.jk) return false;
     if (f.pendidikan && r.pendidikan !== f.pendidikan) return false;
     if (f.kedudukan && r.kedudukan !== f.kedudukan) return false;
+    if (f.eselon1 && r.eselon1 !== f.eselon1) return false;
+    if (f.satker && r.satker !== f.satker) return false;
     if (f.ruang) {
       var g = r.golongan || '';
       var ruang = g.indexOf('PPPK') === 0 ? 'PPPK' : g.split('/')[0];
@@ -627,6 +632,8 @@ function buildOptions_(recs) {
     jenis_jabatan: JJ_ORDER.concat([UNKNOWN]).filter(function (s) { return uniq('jenis_jabatan').indexOf(s) >= 0; }),
     pendidikan: PEND_ORDER.concat([UNKNOWN]).filter(function (s) { return uniq('pendidikan').indexOf(s) >= 0; }),
     kedudukan: uniq('kedudukan').sort(),
+    eselon1: uniq('eselon1').sort(),
+    satker: uniq('satker').sort(),
     ruang: ['I', 'II', 'III', 'IV', 'PPPK']
   };
 }
@@ -662,6 +669,8 @@ function normalizeRecord_(raw) {
   r.nip = g('nip').replace(/[^0-9]/g, '');
   r.nama = g('nama');
   r.status = normStatus_(g('status'), r.nip);
+  // Tanpa kolom jenis pegawai: golongan berbentuk angka romawi saja (mis. "IX") menandakan PPPK
+  if (!g('status') && /^(?:GOL(?:ONGAN)?\.?\s*)?(?:[IVX]{1,5}|\d{1,2})$/i.test(g('golongan')) && !/^(I|II|III|IV)\s*[\/-]?\s*[A-E]$/i.test(g('golongan'))) r.status = 'PPPK';
   r.jk = normJk_(g('jk'));
   r.tgl_lahir = normDate_(g('tgl_lahir'));
   r.tmt_cpns = normDate_(g('tmt_cpns'));
@@ -683,6 +692,8 @@ function normalizeRecord_(raw) {
   r.jurusan = g('jurusan');
   r.unit_kerja = g('unit_kerja') || UNKNOWN;
   r.unor_induk = g('unor_induk');
+  r.satker = g('satker');
+  r.eselon1 = g('eselon1');
   r.kedudukan = normKedudukan_(g('kedudukan'));
   r.tmt_jabatan = normDate_(g('tmt_jabatan'));
   r.kelas_jabatan = g('kelas_jabatan').replace(/[^0-9]/g, '');
@@ -902,9 +913,11 @@ function readRecords_() {
   var sh = db_().getSheetByName(SH.DATA);
   var v = sh.getDataRange().getValues();
   var out = [];
+  if (!v.length) return out;
+  var head = v[0].map(String); // baca berdasarkan judul kolom, aman bila susunan kolom berubah
   for (var i = 1; i < v.length; i++) {
     var o = {};
-    for (var j = 0; j < FIELDS.length; j++) o[FIELDS[j]] = String(v[i][j] == null ? '' : v[i][j]);
+    FIELDS.forEach(function (f) { var j = head.indexOf(f); o[f] = j >= 0 && v[i][j] != null ? String(v[i][j]) : ''; });
     if (o.nama || o.nip) out.push(o);
   }
   return out;
@@ -972,6 +985,11 @@ function ordered_(counts, order) {
   return out;
 }
 function sortedDesc_(counts) { return Object.keys(counts).map(function (k) { return { label: k, value: counts[k] }; }).sort(function (a, b) { return b.value - a.value; }); }
+function topN_(arr, n) {
+  if (arr.length <= n) return arr;
+  var rest = arr.slice(n - 1).reduce(function (s, x) { return s + x.value; }, 0);
+  return arr.slice(0, n - 1).concat([{ label: 'Lainnya (' + (arr.length - n + 1) + ' unit)', value: rest }]);
+}
 function isTrue_(v) { return v === true || String(v).toUpperCase() === 'TRUE'; }
 function pad2_(n) { return ('0' + n).slice(-2); }
 function parseIso_(s) {
