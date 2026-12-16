@@ -1,0 +1,686 @@
+/* Penghubung ke backend Apps Script (menggantikan google.script.run). */
+(function () {
+  'use strict';
+  function call(fn, args) {
+    var url = window.KEPEG_API || '';
+    if (!/^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec$/.test(url) && !window.KEPEG_DEV) {
+      return Promise.reject(new Error('Alamat backend belum diatur di config.js.'));
+    }
+    return fetch(url, { method: 'POST', redirect: 'follow', credentials: 'omit', cache: 'no-store',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ fn: fn, args: args }) })
+      .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); });
+  }
+  window.google = { script: { get run() {
+    var ok = null, fail = null;
+    var p = new Proxy({}, { get: function (t, k) {
+      if (k === 'withSuccessHandler') return function (f) { ok = f; return p; };
+      if (k === 'withFailureHandler') return function (f) { fail = f; return p; };
+      return function () { var a = Array.prototype.slice.call(arguments);
+        call(k, a).then(function (res) { ok && ok(res); }).catch(function (e) { fail && fail(e); }); };
+    } });
+    return p;
+  } } };
+})();
+
+(function () {
+  'use strict';
+
+  /* ================= STATE & HELPERS ================= */
+  var S = { token: null, user: null, ticket: null, meta: null, filters: {}, charts: [], idleTimer: null, wb: null, file: null, parsed: null };
+  var $ = function (id) { return document.getElementById(id); };
+  var XLSX_URL = 'https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js';
+  var IDLE_MINUTES = 30;
+
+  /** Buat elemen DOM dengan aman (semua teks lewat textContent — tidak ada innerHTML dari data). */
+  function h(tag, attrs) {
+    var el = document.createElement(tag);
+    attrs = attrs || {};
+    Object.keys(attrs).forEach(function (k) {
+      var v = attrs[k];
+      if (v == null || v === false) return;
+      if (k === 'text') el.textContent = v;
+      else if (k === 'class') el.className = v;
+      else if (k.indexOf('on') === 0) el.addEventListener(k.slice(2), v);
+      else el.setAttribute(k, v === true ? '' : v);
+    });
+    for (var i = 2; i < arguments.length; i++) append(el, arguments[i]);
+    return el;
+  }
+  function append(el, c) {
+    if (c == null || c === false) return;
+    if (Array.isArray(c)) c.forEach(function (x) { append(el, x); });
+    else if (typeof NodeList !== 'undefined' && c instanceof NodeList) Array.prototype.slice.call(c).forEach(function (x) { append(el, x); });
+    else el.appendChild(typeof c === 'object' ? c : document.createTextNode(String(c)));
+  }
+  function clear(el) { while (el.firstChild) el.removeChild(el.firstChild); return el; }
+  function fmt(n, d) { return n == null ? '—' : Number(n).toLocaleString('id-ID', { maximumFractionDigits: d == null ? 0 : d, minimumFractionDigits: d || 0 }); }
+  function show(el, on) { el.classList.toggle('hidden', !on); }
+  function msg(el, text, type) { el.textContent = text; el.className = 'msg' + (type ? ' ' + type : ''); show(el, !!text); }
+  function toast(t) { var el = $('toast'); el.textContent = t; show(el, true); clearTimeout(toast._t); toast._t = setTimeout(function () { show(el, false); }, 3200); }
+  function loading(on) { show($('loading'), on); }
+
+  function api(fn) {
+    var args = Array.prototype.slice.call(arguments, 1);
+    return new Promise(function (resolve, reject) {
+      google.script.run
+        .withSuccessHandler(function (res) {
+          if (res && res.ok) return resolve(res.data);
+          if (res && res.auth) { endSession(res.error); return reject(new Error(res.error)); }
+          reject(new Error((res && res.error) || 'Gagal memproses permintaan.'));
+        })
+        .withFailureHandler(function () { reject(new Error('Koneksi ke server gagal. Periksa jaringan lalu coba lagi.')); })[fn].apply(null, args);
+    });
+  }
+  function withToken(fn) { var a = Array.prototype.slice.call(arguments, 1); return api.apply(null, [fn, S.token].concat(a)); }
+
+  /* ================= AUTH ================= */
+  $('frmLogin').addEventListener('submit', function (e) {
+    e.preventDefault();
+    msg($('authMsg'), '');
+    loading(true);
+    api('apiLogin', $('inUser').value, $('inPass').value).then(function (r) {
+      $('inPass').value = '';
+      if (r.otpRequired) {
+        S.ticket = r.ticket; $('otpEmail').textContent = r.email;
+        show($('frmLogin'), false); show($('frmOtp'), true); $('inOtp').value = ''; $('inOtp').focus();
+      } else afterLogin(r);
+    }).catch(function (err) { msg($('authMsg'), err.message, 'err'); }).finally(function () { loading(false); });
+  });
+  $('frmOtp').addEventListener('submit', function (e) {
+    e.preventDefault();
+    loading(true);
+    api('apiVerifyOtp', S.ticket, $('inOtp').value).then(afterLogin)
+      .catch(function (err) { msg($('authMsg'), err.message, 'err'); if (/masuk ulang/.test(err.message)) resetAuthForms(); })
+      .finally(function () { loading(false); });
+  });
+  $('btnOtpBack').addEventListener('click', resetAuthForms);
+
+  function resetAuthForms() {
+    S.ticket = null;
+    show($('frmLogin'), true); show($('frmOtp'), false); show($('frmForceChange'), false);
+  }
+
+  function afterLogin(r) {
+    S.token = r.token; S.user = r.user; S.ticket = null;
+    msg($('authMsg'), '');
+    if (r.mustChange) { show($('frmLogin'), false); show($('frmOtp'), false); show($('frmForceChange'), true); $('fcOld').focus(); return; }
+    enterApp();
+  }
+
+  $('frmForceChange').addEventListener('submit', function (e) {
+    e.preventDefault();
+    if ($('fcNew').value !== $('fcNew2').value) return msg($('authMsg'), 'Ulangan password baru tidak sama.', 'err');
+    loading(true);
+    withToken('apiChangePassword', $('fcOld').value, $('fcNew').value).then(function () {
+      ['fcOld', 'fcNew', 'fcNew2'].forEach(function (id) { $(id).value = ''; });
+      toast('Password berhasil diganti.');
+      enterApp();
+    }).catch(function (err) { msg($('authMsg'), err.message, 'err'); }).finally(function () { loading(false); });
+  });
+
+  $('btnLogout').addEventListener('click', function () {
+    var t = S.token;
+    endSession('Anda telah keluar.');
+    if (t) api('apiLogout', t).catch(function () {});
+  });
+
+  /** Hapus semua data dari memori browser dan kembali ke layar login. */
+  function endSession(reason) {
+    S.token = null; S.user = null; S.meta = null; S.wb = null; S.parsed = null;
+    destroyCharts();
+    ['kpis', 'charts', 'lists', 'quality', 'tblList', 'tblUsers', 'tblAudit', 'tblImports', 'tblMap'].forEach(function (id) { clear($(id)); });
+    show($('scrApp'), false); show($('scrLogin'), true); resetAuthForms();
+    closeModal();
+    if (reason) msg($('authMsg'), reason, '');
+    clearTimeout(S.idleTimer);
+  }
+
+  function bumpIdle() {
+    if (!S.token) return;
+    clearTimeout(S.idleTimer);
+    S.idleTimer = setTimeout(function () { var t = S.token; endSession('Sesi berakhir karena tidak ada aktivitas.'); if (t) api('apiLogout', t).catch(function () {}); }, IDLE_MINUTES * 60000);
+  }
+  ['click', 'keydown', 'mousemove', 'touchstart', 'scroll'].forEach(function (ev) { document.addEventListener(ev, bumpIdle, { passive: true }); });
+
+  /* ================= APP SHELL ================= */
+  function enterApp() {
+    show($('scrLogin'), false); show($('scrApp'), true);
+    $('tbUser').textContent = S.user.nama || S.user.username;
+    $('tbRole').textContent = S.user.role;
+    document.querySelectorAll('#tabs button').forEach(function (b) {
+      var roles = b.getAttribute('data-roles');
+      show(b, !roles || roles.split(',').indexOf(S.user.role) >= 0);
+    });
+    bumpIdle();
+    openTab('dash');
+    loadMeta().then(loadDashboard);
+  }
+
+  document.querySelectorAll('#tabs button').forEach(function (b) {
+    b.addEventListener('click', function () { openTab(b.getAttribute('data-tab')); });
+  });
+  function openTab(name) {
+    document.querySelectorAll('#tabs button').forEach(function (b) { b.classList.toggle('active', b.getAttribute('data-tab') === name); });
+    document.querySelectorAll('.tab').forEach(function (t) { show(t, t.id === 'tab-' + name); });
+    if (name === 'dash' && S.dashDirty && S.token) loadDashboard();
+    if (name === 'list') loadList();
+    if (name === 'import') loadImports();
+    if (name === 'users') loadUsers();
+    if (name === 'audit') loadAudit();
+    if (name === 'settings') loadConfig();
+  }
+
+  function loadMeta() {
+    return withToken('apiGetMeta').then(function (m) {
+      S.meta = m;
+      $('tbSatker').textContent = m.satker || '';
+      var fill = function (key) {
+        var sel = document.querySelector('#filters select[data-f="' + key + '"]');
+        if (!sel) return;
+        var first = sel.options[0];
+        clear(sel); sel.appendChild(first);
+        (m.options[key] || []).forEach(function (v) {
+          var label = key === 'ruang' ? (v === 'PPPK' ? 'PPPK' : 'Golongan ' + v) : v;
+          sel.appendChild(h('option', { value: v, text: label }));
+        });
+        sel.value = S.filters[key] || '';
+        if (key === 'kedudukan') show(sel, (m.options.kedudukan || []).length > 0);
+      };
+      ['unit', 'status', 'kedudukan', 'jenis_jabatan', 'ruang'].forEach(fill);
+    }).catch(function (err) { toast(err.message); });
+  }
+
+  document.querySelectorAll('#filters select').forEach(function (sel) {
+    sel.addEventListener('change', function () { S.filters[sel.getAttribute('data-f')] = sel.value; loadDashboard(); });
+  });
+  $('btnReset').addEventListener('click', function () {
+    S.filters = {}; document.querySelectorAll('#filters select').forEach(function (s) { s.value = ''; }); loadDashboard();
+  });
+
+  /* ================= DASHBOARD ================= */
+  function destroyCharts() { S.charts.forEach(function (c) { try { c.destroy(); } catch (e) {} }); S.charts = []; }
+
+  function loadDashboard() {
+    if (!S.token) return;
+    if ($('tab-dash').classList.contains('hidden')) { S.dashDirty = true; return; }
+    S.dashDirty = false;
+    loading(true);
+    withToken('apiGetDashboard', S.filters).then(renderDashboard).catch(function (err) { toast(err.message); }).finally(function () { loading(false); });
+  }
+
+  function renderDashboard(d) {
+    destroyCharts();
+    var empty = $('dashEmpty'), body = $('dashBody');
+    var lastImp = S.meta && S.meta.lastImport;
+    $('asOf').textContent = (d.asOf ? 'Dihitung per ' + d.asOf : '') + (lastImp ? ' · Data impor terakhir ' + lastImp.waktu + ' (' + fmt(lastImp.jumlah) + ' baris)' : '');
+    if (d.suppressed) {
+      empty.textContent = 'Kelompok yang dipilih berisi kurang dari ' + d.minN + ' orang. Untuk menjaga kerahasiaan, angkanya tidak ditampilkan. Silakan perluas filter.';
+      show(empty, true); show(body, false); return;
+    }
+    if (!d.n) {
+      empty.textContent = S.meta && S.meta.total ? 'Tidak ada pegawai yang sesuai filter.' : 'Belum ada data pegawai.' + (S.user.role === 'ADMIN' ? ' Silakan impor file Excel melalui tab "Impor Data".' : ' Hubungi admin untuk mengimpor data.');
+      show(empty, true); show(body, false); return;
+    }
+    show(empty, false); show(body, true);
+    renderKpis(d);
+    renderCharts(d);
+    renderLists(d);
+    renderQuality(d);
+  }
+
+  function renderKpis(d) {
+    var k = d.kpi, el = clear($('kpis'));
+    var subStatus = ['PNS ' + fmt(k.pns - k.cpns), k.cpns ? 'CPNS ' + fmt(k.cpns) : null, 'PPPK ' + fmt(k.pppk), k.nonAsn ? 'Non-ASN ' + fmt(k.nonAsn) : null].filter(Boolean).join(' · ');
+    var tile = function (label, val, sub, cls) {
+      return h('div', { class: 'kpi' }, h('div', { class: 'k-label', text: label }), h('div', { class: 'k-val', text: val }), h('div', { class: 'k-sub ' + (cls || ''), text: sub || '' }));
+    };
+    append(el, [
+      tile('Jumlah pegawai', fmt(k.total), subStatus),
+      tile('Laki-laki / Perempuan', fmt(k.laki) + ' / ' + fmt(k.perempuan), k.total ? Math.round(k.laki / k.total * 100) + '% / ' + Math.round(k.perempuan / k.total * 100) + '%' : ''),
+      tile('Rata-rata usia', k.rataUsia == null ? '—' : fmt(k.rataUsia, 1) + ' th', d.available.tgl_lahir ? 'dari tanggal lahir / NIP' : 'data tanggal lahir tidak tersedia'),
+      tile('Rata-rata masa kerja', k.rataMasaKerja == null ? '—' : fmt(k.rataMasaKerja, 1) + ' th', d.available.tmt_cpns ? 'sejak TMT CPNS' : 'data TMT CPNS tidak tersedia'),
+      tile('Pensiun ≤ 12 bulan', fmt(k.pensiun12), k.lewatBup ? '⚠ ' + fmt(k.lewatBup) + ' pegawai sudah melewati BUP — cek data' : (k.pensiun12 ? '⚠ Perlu perencanaan pengganti' : 'Tidak ada'), k.pensiun12 || k.lewatBup ? 'status-warn' : ''),
+      tile('Proyeksi KP ' + k.periodeKp, d.available.tmt_gol ? fmt(k.kpBerikut) : '—', d.available.tmt_gol ? 'KP reguler, indikatif' : 'butuh kolom TMT Golongan')
+    ]);
+  }
+
+  var COLORS = { s1: '#257de0', s2: '#f47230', grid: '#eef2f6', tick: '#5b6675' };
+  var FONT = "'Plus Jakarta Sans', system-ui, sans-serif";
+
+  function card(title, sub, items, opts) {
+    opts = opts || {};
+    var box = h('div', { class: 'chart-box' });
+    var tbl = h('div', { class: 'hidden' });
+    var toggle = h('button', { class: 'toggle', type: 'button', text: 'Tabel', onclick: function () {
+      var showTbl = tbl.classList.contains('hidden');
+      show(tbl, showTbl); show(box, !showTbl); toggle.textContent = showTbl ? 'Grafik' : 'Tabel';
+    } });
+    var c = h('div', { class: 'chart-card' + (opts.wide ? ' wide' : '') },
+      h('div', { class: 'chart-h' }, h('div', {}, h('h4', { text: title }), sub ? h('div', { class: 'sub', text: sub }) : null), opts.na ? null : toggle),
+      opts.legend || null, opts.na ? h('div', { class: 'na', text: opts.na }) : [box, tbl]);
+    if (!opts.na && items) {
+      var cols = opts.tableCols || [['Kategori', 'label'], ['Jumlah', 'value']];
+      append(tbl, h('table', { class: 'mini-tbl' },
+        h('thead', {}, h('tr', {}, cols.map(function (cc, i) { return h('th', { class: i ? 'num' : '', text: cc[0] }); }))),
+        h('tbody', {}, items.map(function (it) { return h('tr', {}, cols.map(function (cc, i) { return h('td', { class: i ? 'num' : '', text: i ? fmt(it[cc[1]]) : it[cc[1]] }); })); }))));
+    }
+    if (opts.height) box.style.height = opts.height + 'px';
+    $('charts').appendChild(c);
+    return box;
+  }
+
+  function baseOpts(horizontal) {
+    var valAxis = { beginAtZero: true, grid: { color: COLORS.grid }, border: { display: false }, ticks: { color: COLORS.tick, precision: 0, font: { family: FONT, size: 11 } } };
+    var catAxis = { grid: { display: false }, border: { color: '#cfd8e3' }, ticks: { color: COLORS.tick, font: { family: FONT, size: 11 }, autoSkip: false } };
+    return {
+      responsive: true, maintainAspectRatio: false, animation: { duration: 250 },
+      indexAxis: horizontal ? 'y' : 'x',
+      interaction: { mode: 'nearest', intersect: false, axis: horizontal ? 'y' : 'x' },
+      plugins: { legend: { display: false }, tooltip: { backgroundColor: '#1b2430', titleFont: { family: FONT }, bodyFont: { family: FONT }, padding: 10, displayColors: false,
+        callbacks: { label: function (ctx) { return fmt(Math.abs(ctx.parsed[horizontal ? 'x' : 'y'])) + ' pegawai'; } } } },
+      scales: horizontal ? { x: valAxis, y: catAxis } : { x: catAxis, y: valAxis }
+    };
+  }
+
+  function bar(box, items, opts) {
+    opts = opts || {};
+    var canvas = h('canvas', { role: 'img', 'aria-label': opts.aria || 'Grafik batang' });
+    box.appendChild(canvas);
+    var o = baseOpts(opts.horizontal);
+    if (opts.horizontal) o.scales.y.ticks.callback = function (v) { var l = this.getLabelForValue(v); return l.length > 34 ? l.slice(0, 33) + '…' : l; };
+    var ch = new Chart(canvas, {
+      type: 'bar',
+      data: { labels: items.map(function (i) { return i.label; }), datasets: [{ data: items.map(function (i) { return i.value; }), backgroundColor: opts.color || COLORS.s1, borderRadius: 4, borderSkipped: 'start', maxBarThickness: 30, categoryPercentage: .8, barPercentage: .9 }] },
+      options: o
+    });
+    S.charts.push(ch);
+  }
+
+  function renderCharts(d) {
+    clear($('charts'));
+    var c = d.charts, av = d.available;
+    var gol = c.golongan.filter(function (x) { return x.label !== 'Tidak diketahui'; });
+    bar(card('Sebaran golongan', 'PNS/CPNS (I/a–IV/e) dan PPPK', c.golongan, { wide: gol.length > 12 }), c.golongan, { aria: 'Sebaran golongan' });
+    bar(card('Jenis pegawai', null, c.status), c.status, { horizontal: true });
+
+    // Piramida usia
+    var legend = h('div', { class: 'legend' }, h('span', {}, h('i', { style: 'background:' + COLORS.s1 }), 'Laki-laki'), h('span', {}, h('i', { style: 'background:' + COLORS.s2 }), 'Perempuan'));
+    var pyrItems = c.piramida.map(function (p) { return { label: p.label, L: p.L, P: p.P }; });
+    var pyrBox = card('Piramida usia', c.usiaUnknown ? c.usiaUnknown + ' pegawai tanpa data usia' : 'Kelompok usia menurut jenis kelamin', pyrItems,
+      { legend: legend, tableCols: [['Usia', 'label'], ['Laki-laki', 'L'], ['Perempuan', 'P']], na: av.tgl_lahir ? null : 'Tanggal lahir tidak tersedia (kolom tanggal lahir / NIP 18 digit tidak ditemukan).' });
+    if (av.tgl_lahir) {
+      var cv = h('canvas', { role: 'img', 'aria-label': 'Piramida usia' }); pyrBox.appendChild(cv);
+      var o = baseOpts(true);
+      o.scales.x.stacked = true; o.scales.y.stacked = true; o.scales.y.reverse = true;
+      o.scales.x.ticks.callback = function (v) { return Math.abs(v); };
+      o.plugins.tooltip.displayColors = true;
+      o.plugins.tooltip.callbacks.label = function (ctx) { return ctx.dataset.label + ': ' + fmt(Math.abs(ctx.parsed.x)); };
+      S.charts.push(new Chart(cv, { type: 'bar', options: o, data: { labels: pyrItems.map(function (p) { return p.label; }), datasets: [
+        { label: 'Laki-laki', data: pyrItems.map(function (p) { return -p.L; }), backgroundColor: COLORS.s1, borderRadius: 4, borderSkipped: 'end', maxBarThickness: 22 },
+        { label: 'Perempuan', data: pyrItems.map(function (p) { return p.P; }), backgroundColor: COLORS.s2, borderRadius: 4, borderSkipped: 'start', maxBarThickness: 22 }] } }));
+    }
+
+    var mkBox = card('Masa kerja', c.masaKerjaUnknown ? c.masaKerjaUnknown + ' pegawai tanpa TMT CPNS' : 'Sejak TMT CPNS / pengangkatan', c.masaKerja, { na: av.tmt_cpns ? null : 'TMT CPNS tidak tersedia.' });
+    if (av.tmt_cpns) bar(mkBox, c.masaKerja);
+
+    bar(card('Jenis jabatan', null, c.jenisJabatan), c.jenisJabatan, { horizontal: true });
+
+    var pendBox = card('Pendidikan terakhir', null, c.pendidikan, { na: av.pendidikan ? null : 'Kolom pendidikan tidak ada di file yang diimpor. Tambahkan kolom "Pendidikan Terakhir" saat ekspor agar grafik ini tampil.' });
+    if (av.pendidikan) bar(pendBox, c.pendidikan);
+
+    if (av.kedudukan) bar(card('Kedudukan', null, c.kedudukan), c.kedudukan, { horizontal: true });
+    if (av.kelas_jabatan) bar(card('Kelas jabatan', null, c.kelasJabatan, { height: Math.max(220, c.kelasJabatan.length * 26 + 40) }), c.kelasJabatan, { horizontal: true });
+    if (av.tmt_jabatan) bar(card('Lama menduduki jabatan', 'Sejak TMT jabatan', c.lamaJabatan), c.lamaJabatan);
+
+    var penBox = card('Proyeksi pensiun per tahun', 'Indikatif, berdasarkan BUP', c.pensiunPerTahun, { na: av.tgl_lahir ? null : 'Butuh data tanggal lahir.' });
+    if (av.tgl_lahir) bar(penBox, c.pensiunPerTahun, { color: COLORS.s2 });
+
+    bar(card('Unit organisasi', null, c.unit, { wide: true, height: Math.max(220, c.unit.length * 28 + 40) }), c.unit, { horizontal: true });
+
+    if (d.trend && d.trend.length >= 2) {
+      var tBox = card('Tren jumlah pegawai', 'Per impor data (seluruh satker, tanpa filter)', d.trend.map(function (t) { return { label: t.waktu, value: t.jumlah }; }), { wide: true });
+      var tc = h('canvas', { role: 'img', 'aria-label': 'Tren jumlah pegawai' }); tBox.appendChild(tc);
+      var to = baseOpts(false); to.scales.y.beginAtZero = false; to.interaction = { mode: 'index', intersect: false };
+      S.charts.push(new Chart(tc, { type: 'line', options: to, data: { labels: d.trend.map(function (t) { return t.waktu; }),
+        datasets: [{ data: d.trend.map(function (t) { return t.jumlah; }), borderColor: COLORS.s1, backgroundColor: COLORS.s1, borderWidth: 2, pointRadius: 4, pointHoverRadius: 6, tension: 0 }] } }));
+    }
+  }
+
+  function dataTable(cols, rows) {
+    return h('table', { class: 'tbl' },
+      h('thead', {}, h('tr', {}, cols.map(function (c) { return h('th', { class: c[2] ? 'num' : '', text: c[0] }); }))),
+      h('tbody', {}, rows.length ? rows.map(function (r) { return h('tr', {}, cols.map(function (c) { return h('td', { class: c[2] ? 'num' : '', text: r[c[1]] == null ? '' : r[c[1]] }); })); })
+        : h('tr', {}, h('td', { colspan: cols.length, class: 'muted', text: 'Tidak ada data.' }))));
+  }
+
+  function renderLists(d) {
+    var el = clear($('lists'));
+    if (!d.lists) return;
+    if (d.available.tgl_lahir) {
+      append(el, h('div', { class: 'card' }, h('h3', { text: 'Pegawai yang pensiun dalam 24 bulan (' + d.lists.pensiun.length + ')' }),
+        h('p', { class: 'hint', text: 'TMT pensiun = tanggal 1 bulan berikutnya setelah mencapai BUP. Tanda "(lewat)" berarti tanggalnya sudah terlewati: periksa apakah data perlu diperbarui. Indikatif; verifikasi dengan SK.' }),
+        h('div', { class: 'tbl-wrap' }, dataTable([['TMT Pensiun', 'tmt'], ['Nama', 'nama'], ['NIP', 'nip'], ['Gol.', 'golongan'], ['Jabatan', 'jabatan'], ['Unit', 'unit_kerja'], ['BUP', 'bup', 1]], d.lists.pensiun))));
+    }
+    if (d.available.tmt_gol) {
+      append(el, h('div', { class: 'card' }, h('h3', { text: 'Proyeksi kenaikan pangkat reguler periode ' + d.kpi.periodeKp + ' (' + d.lists.kp.length + ')' }),
+        h('p', { class: 'hint', text: 'Pegawai PNS dengan masa dalam golongan ≥ 4 tahun pada periode tersebut. Belum memperhitungkan ijazah, SKP, atau batas golongan jabatan.' }),
+        h('div', { class: 'tbl-wrap' }, dataTable([['Nama', 'nama'], ['NIP', 'nip'], ['Gol.', 'golongan'], ['Naik ke', 'naikKe'], ['TMT Gol.', 'tmt_gol'], ['Jabatan', 'jabatan'], ['Unit', 'unit_kerja']], d.lists.kp))));
+    }
+  }
+
+  function renderQuality(d) {
+    var q = d.quality, parts = Object.keys(q).filter(function (k) { return q[k] && q[k] < d.n; }).map(function (k) { return fmt(q[k]) + ' tanpa ' + k; });
+    $('quality').textContent = parts.length ? 'Kelengkapan data (dalam filter ini): ' + parts.join(' · ') + '.' : '';
+  }
+
+  /* ================= DAFTAR PEGAWAI ================= */
+  $('btnSearch').addEventListener('click', loadList);
+  $('qList').addEventListener('keydown', function (e) { if (e.key === 'Enter') loadList(); });
+  function loadList() {
+    loading(true);
+    withToken('apiGetDetail', S.filters, $('qList').value).then(function (r) {
+      $('listInfo').textContent = fmt(r.total) + ' pegawai' + (r.total > r.rows.length ? ' (ditampilkan ' + fmt(r.rows.length) + ')' : '') + (r.masked ? ' · NIP disamarkan' : '') + ' · Filter pada tab Dashboard juga berlaku di sini.';
+      var t = $('tblList'); clear(t);
+      append(t, dataTable([['Nama', 'nama'], ['NIP', 'nip'], ['Jenis', 'status'], ['Gol.', 'golongan'], ['Jabatan', 'jabatan'], ['Kelas', 'kelas', 1], ['Pendidikan', 'pendidikan'], ['Unit', 'unit_kerja'], ['Usia', 'usia', 1], ['Masa kerja', 'masa_kerja'], ['Pensiun', 'tmt_pensiun']], r.rows).childNodes);
+    }).catch(function (err) { toast(err.message); }).finally(function () { loading(false); });
+  }
+
+  /* ================= IMPOR ================= */
+  var FIELD_DEF = [
+    ['nip', 'NIP', ['nip', 'nipbaru', 'nip18', 'nomorindukpegawai'], true, 'Dipakai untuk menurunkan tgl lahir, TMT CPNS, JK bila kolomnya tidak ada'],
+    ['nama', 'Nama', ['nama', 'namalengkap', 'namapegawai'], true],
+    ['status', 'Jenis pegawai (PNS/PPPK)', ['jenispegawai', 'statuspegawai', 'statuskepegawaian', 'status', 'jenisasn']],
+    ['kedudukan', 'Kedudukan PNS', ['kedudukanpns', 'kedudukan', 'kedudukanhukum']],
+    ['golongan', 'Golongan', ['golongan', 'golonganruang', 'golru', 'gol', 'pangkatgolongan', 'pangkat']],
+    ['tmt_gol', 'TMT Golongan', ['tmtgolongan', 'tmtgol', 'tmtpangkat']],
+    ['jabatan', 'Jabatan', ['jabatan', 'namajabatan']],
+    ['jenis_jabatan', 'Jenis jabatan', ['jenisjabatan']],
+    ['jenjang', 'Jenjang jabatan', ['jenjangjabatan', 'jenjang']],
+    ['tmt_jabatan', 'TMT Jabatan', ['tmtjabatan']],
+    ['kelas_jabatan', 'Kelas jabatan', ['kelasjabatan', 'kelas']],
+    ['unit_kerja', 'Unit organisasi', ['unitorganisasi', 'unitkerja', 'unor', 'satuankerja', 'unit']],
+    ['unor_induk', 'Unor induk', ['unorinduk', 'unitinduk']],
+    ['jk', 'Jenis kelamin', ['jeniskelamin', 'jk', 'kelamin', 'gender']],
+    ['tgl_lahir', 'Tanggal lahir', ['tanggallahir', 'tgllahir', 'tgllhr', 'tanggallhr']],
+    ['tmt_cpns', 'TMT CPNS / pengangkatan', ['tmtcpns', 'tmtpengangkatan', 'tmtasn']],
+    ['pendidikan', 'Pendidikan terakhir', ['pendidikanterakhir', 'tingkatpendidikan', 'jenjangpendidikan', 'pendidikan']],
+    ['jurusan', 'Jurusan / prodi', ['jurusan', 'programstudi', 'prodi', 'namapendidikan']]
+  ];
+  var SENSITIVE = { nip: 1, nama: 1, tgl_lahir: 1, jk: 1 };
+  var DATE_FIELDS = { tgl_lahir: 1, tmt_cpns: 1, tmt_gol: 1, tmt_jabatan: 1 };
+  var normH = function (s) { return String(s || '').toLowerCase().replace(/[^a-z0-9]/g, ''); };
+
+  function ensureXlsx() {
+    if (window.XLSX) return Promise.resolve();
+    return new Promise(function (res, rej) {
+      var s = document.createElement('script'); s.src = XLSX_URL; s.onload = res;
+      s.onerror = function () { rej(new Error('Pustaka pembaca Excel gagal dimuat. Periksa koneksi internet.')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  $('btnPick').addEventListener('click', function () { $('inFile').click(); });
+  $('inFile').addEventListener('change', function () { if (this.files[0]) readFile(this.files[0]); });
+  var drop = $('drop');
+  ['dragenter', 'dragover'].forEach(function (ev) { drop.addEventListener(ev, function (e) { e.preventDefault(); drop.classList.add('over'); }); });
+  ['dragleave', 'drop'].forEach(function (ev) { drop.addEventListener(ev, function (e) { e.preventDefault(); drop.classList.remove('over'); }); });
+  drop.addEventListener('drop', function (e) { if (e.dataTransfer.files[0]) readFile(e.dataTransfer.files[0]); });
+
+  function readFile(file) {
+    msg($('impMsg'), '');
+    if (!/\.(xlsx|xls|csv)$/i.test(file.name)) return msg($('impMsg'), 'Format file harus .xlsx, .xls, atau .csv.', 'err');
+    if (file.size > 15 * 1024 * 1024) return msg($('impMsg'), 'Ukuran file maksimal 15 MB.', 'err');
+    loading(true);
+    ensureXlsx().then(function () {
+      return new Promise(function (res, rej) {
+        var fr = new FileReader();
+        fr.onload = function () { res(fr.result); };
+        fr.onerror = function () { rej(new Error('File tidak dapat dibaca.')); };
+        fr.readAsArrayBuffer(file);
+      });
+    }).then(function (buf) {
+      S.wb = XLSX.read(buf, { type: 'array', cellDates: false });
+      S.file = file.name;
+      var best = S.wb.SheetNames[0], bestScore = -1;
+      S.wb.SheetNames.forEach(function (n) { var p = parseSheet(S.wb.Sheets[n]); if (p.score > bestScore) { bestScore = p.score; best = n; } });
+      var sel = $('mapSheet'); clear(sel);
+      S.wb.SheetNames.forEach(function (n) { sel.appendChild(h('option', { value: n, text: 'Sheet: ' + n })); });
+      sel.value = best; show(sel, S.wb.SheetNames.length > 1);
+      buildMapping(best);
+    }).catch(function (err) { msg($('impMsg'), err.message || 'File tidak dapat dibaca.', 'err'); })
+      .finally(function () { loading(false); $('inFile').value = ''; });
+  }
+  $('mapSheet').addEventListener('change', function () { buildMapping(this.value); });
+
+  function parseSheet(ws) {
+    if (!ws || !ws['!ref']) return { score: 0, rows: [], headers: [] };
+    var range = XLSX.utils.decode_range(ws['!ref']);
+    var aoa = XLSX.utils.sheet_to_json(ws, { header: 1, raw: true, defval: '', blankrows: true });
+    var allSyn = {}; FIELD_DEF.forEach(function (f) { f[2].forEach(function (s) { allSyn[s] = 1; }); });
+    var hIdx = -1, hScore = 0;
+    for (var i = 0; i < Math.min(20, aoa.length); i++) {
+      var sc = aoa[i].filter(function (c) { return allSyn[normH(c)]; }).length;
+      if (sc > hScore) { hScore = sc; hIdx = i; }
+    }
+    if (hIdx < 0 || hScore < 2) return { score: 0, rows: [], headers: [] };
+    return { score: hScore, headers: aoa[hIdx].map(function (x) { return String(x).trim(); }), hIdx: hIdx, aoa: aoa, range: range, ws: ws };
+  }
+
+  function autoMap(headers) {
+    var map = {}, used = {};
+    var nh = headers.map(normH);
+    FIELD_DEF.forEach(function (f) { // pencocokan persis
+      for (var s = 0; s < f[2].length && map[f[0]] == null; s++) {
+        var idx = nh.indexOf(f[2][s]);
+        if (idx >= 0 && !used[idx]) { map[f[0]] = idx; used[idx] = 1; }
+      }
+    });
+    FIELD_DEF.forEach(function (f) { // pencocokan mengandung (sinonim panjang saja)
+      if (map[f[0]] != null) return;
+      f[2].filter(function (s) { return s.length >= 6; }).forEach(function (s) {
+        if (map[f[0]] != null) return;
+        for (var j = 0; j < nh.length; j++) if (!used[j] && nh[j].indexOf(s) >= 0) { map[f[0]] = j; used[j] = 1; return; }
+      });
+    });
+    return map;
+  }
+
+  function cellText(p, rowIdx, colIdx, field) {
+    var v = p.aoa[rowIdx][colIdx];
+    if (field === 'nip') {
+      var cell = p.ws[XLSX.utils.encode_cell({ r: p.range.s.r + rowIdx, c: p.range.s.c + colIdx })];
+      if (cell && cell.t === 'n') return { v: cell.w && /^\d+$/.test(cell.w) ? cell.w : String(cell.v), numeric: true };
+      return { v: String(v == null ? '' : v).replace(/\s/g, '') };
+    }
+    if (DATE_FIELDS[field] && typeof v === 'number') {
+      var dc = XLSX.SSF.parse_date_code(v);
+      if (dc) return { v: dc.y + '-' + ('0' + dc.m).slice(-2) + '-' + ('0' + dc.d).slice(-2) };
+    }
+    return { v: v == null ? '' : String(v).trim() };
+  }
+
+  function maskSample(field, v) {
+    if (!v) return '';
+    if (!SENSITIVE[field]) return v.length > 40 ? v.slice(0, 39) + '…' : v;
+    return v.length <= 2 ? '••' : v.slice(0, 2) + '•'.repeat(Math.min(8, v.length - 2));
+  }
+
+  function buildMapping(sheetName) {
+    var p = parseSheet(S.wb.Sheets[sheetName]);
+    if (!p.score) { show($('mapArea'), false); return msg($('impMsg'), 'Baris judul kolom tidak ditemukan. Pastikan file memuat judul kolom seperti "Nama" dan "NIP".', 'err'); }
+    var map = autoMap(p.headers);
+    var dataRows = [];
+    for (var i = p.hIdx + 1; i < p.aoa.length; i++) {
+      if (p.aoa[i].some(function (c) { return String(c).trim() !== ''; })) dataRows.push(i);
+    }
+    S.parsed = { p: p, map: map, dataRows: dataRows, sheet: sheetName };
+    $('mapFile').textContent = S.file;
+    $('mapRows').textContent = fmt(dataRows.length) + ' baris data';
+    var t = clear($('tblMap'));
+    append(t, h('thead', {}, h('tr', {}, h('th', { text: 'Data di dashboard' }), h('th', { text: 'Kolom di file' }), h('th', { text: 'Contoh (disamarkan)' }), h('th', { text: 'Catatan' }))));
+    var tb = h('tbody');
+    FIELD_DEF.forEach(function (f) {
+      var sel = h('select', { 'data-field': f[0] }, h('option', { value: '', text: '— tidak ada —' }), p.headers.map(function (hd, j) { return hd ? h('option', { value: String(j), text: hd }) : null; }));
+      sel.value = map[f[0]] != null ? String(map[f[0]]) : '';
+      var sample = h('td', { class: 'muted' });
+      var note = f[4] || (f[3] ? 'Wajib' : (DATE_FIELDS[f[0]] && ['tgl_lahir', 'tmt_cpns'].indexOf(f[0]) >= 0 ? 'Bila kosong, diambil dari NIP' : (f[0] === 'jk' ? 'Bila kosong, diambil dari NIP' : '')));
+      var upd = function () {
+        var j = sel.value === '' ? null : Number(sel.value);
+        S.parsed.map[f[0]] = j;
+        var first = '';
+        if (j != null) for (var k = 0; k < Math.min(30, dataRows.length) && !first; k++) first = cellText(p, dataRows[k], j, f[0]).v;
+        sample.textContent = j == null ? '' : (maskSample(f[0], first) || '(kosong)');
+      };
+      sel.addEventListener('change', upd); upd();
+      tb.appendChild(h('tr', {}, h('td', {}, h('b', { text: f[1] })), h('td', {}, sel), sample, h('td', { class: 'hint', text: note })));
+    });
+    t.appendChild(tb);
+    show($('mapArea'), true); show($('drop'), false);
+  }
+
+  $('btnCancelImp').addEventListener('click', resetImport);
+  function resetImport() { S.wb = null; S.parsed = null; clear($('tblMap')); show($('mapArea'), false); show($('drop'), true); }
+
+  $('btnDoImp').addEventListener('click', function () {
+    var P = S.parsed; if (!P) return;
+    if (P.map.nama == null && P.map.nip == null) return msg($('impMsg'), 'Minimal kolom Nama atau NIP harus dipetakan.', 'err');
+    var rows = [], numericNip = 0;
+    P.dataRows.forEach(function (ri) {
+      var o = {};
+      FIELD_DEF.forEach(function (f) {
+        var j = P.map[f[0]]; if (j == null) return;
+        var c = cellText(P.p, ri, j, f[0]); o[f[0]] = c.v; if (c.numeric) numericNip++;
+      });
+      if (o.nama || o.nip) rows.push(o);
+    });
+    var warnNip = numericNip && rows.some(function (r) { return r.nip && r.nip.replace(/\D/g, '').length !== 18; });
+    var oldTotal = (S.meta && S.meta.total) || 0;
+    confirmModal('Impor data pegawai',
+      [h('p', { text: 'Data lama (' + fmt(oldTotal) + ' pegawai) akan DIGANTI dengan ' + fmt(rows.length) + ' baris dari file ini.' }),
+        warnNip ? h('p', { class: 'msg err', text: 'Perhatian: sebagian NIP tersimpan sebagai angka di Excel sehingga digitnya bisa rusak. Sebaiknya format kolom NIP sebagai Teks di file sumber.' }) : null,
+        h('p', { class: 'hint', text: 'Kolom yang tidak dipetakan tidak dikirim ke server.' })],
+      'Impor sekarang', function () {
+        loading(true);
+        withToken('apiImport', rows, S.file).then(function (r) {
+          resetImport();
+          msg($('impMsg'), 'Berhasil mengimpor ' + fmt(r.imported) + ' pegawai.' + (r.warnings.length ? ' Catatan: ' + r.warnings.slice(0, 8).join('; ') : ''), 'ok');
+          loadImports(); return loadMeta().then(loadDashboard);
+        }).catch(function (err) { msg($('impMsg'), err.message, 'err'); }).finally(function () { loading(false); });
+      });
+  });
+
+  function loadImports() {
+    withToken('apiGetImports').then(function (list) {
+      var t = clear($('tblImports'));
+      append(t, dataTable([['Waktu', 'waktu'], ['Oleh', 'oleh'], ['File', 'file'], ['Jumlah', 'jumlah', 1], ['Catatan', 'peringatan']], list).childNodes);
+    }).catch(function (err) { toast(err.message); });
+  }
+
+  $('btnWipe').addEventListener('click', function () {
+    var inp = h('input', { placeholder: 'Ketik HAPUS', maxlength: 10 });
+    confirmModal('Hapus semua data pegawai', [h('p', { text: 'Tindakan ini menghapus seluruh data pegawai dari database dan tidak dapat dibatalkan. Ketik HAPUS untuk konfirmasi.' }), inp], 'Hapus permanen', function () {
+      loading(true);
+      withToken('apiDeleteAllData', inp.value.trim()).then(function () { toast('Data pegawai dihapus.'); return loadMeta().then(loadDashboard); })
+        .catch(function (err) { toast(err.message); }).finally(function () { loading(false); });
+    }, true);
+  });
+
+  /* ================= PENGGUNA ================= */
+  function loadUsers() {
+    withToken('apiListUsers').then(function (list) {
+      var t = clear($('tblUsers'));
+      append(t, h('thead', {}, h('tr', {}, ['Username', 'Nama', 'Email (OTP)', 'Peran', 'Status', 'Login terakhir', ''].map(function (x) { return h('th', { text: x }); }))));
+      append(t, h('tbody', {}, list.map(function (u) {
+        return h('tr', {}, h('td', { text: u.username }), h('td', { text: u.nama }), h('td', { text: u.email }), h('td', {}, h('span', { class: 'pill', text: u.role })),
+          h('td', {}, h('span', { class: 'pill ' + (u.active ? 'ok' : 'off'), text: u.active ? 'Aktif' : 'Nonaktif' })), h('td', { text: u.last_login }),
+          h('td', {}, h('div', { class: 'row' }, h('button', { class: 'btn ghost sm', text: 'Ubah', onclick: function () { userForm(u); } }),
+            h('button', { class: 'btn ghost sm', text: 'Reset password', onclick: function () { resetPw(u); } }))));
+      })));
+    }).catch(function (err) { toast(err.message); });
+  }
+  $('btnAddUser').addEventListener('click', function () { userForm(null); });
+
+  function userForm(u) {
+    var f = {
+      username: h('input', { value: u ? u.username : '', maxlength: 32, disabled: !!u }),
+      nama: h('input', { value: u ? u.nama : '', maxlength: 80 }),
+      email: h('input', { type: 'email', value: u ? u.email : '', maxlength: 120 }),
+      role: h('select', {}, ['PIMPINAN', 'PENGELOLA', 'ADMIN'].map(function (r) { return h('option', { value: r, text: r }); })),
+      active: h('select', {}, h('option', { value: '1', text: 'Aktif' }), h('option', { value: '0', text: 'Nonaktif' }))
+    };
+    f.role.value = u ? u.role : 'PIMPINAN'; f.active.value = !u || u.active ? '1' : '0';
+    var err = h('div', { class: 'msg err hidden' });
+    openModal([h('h3', { text: u ? 'Ubah pengguna' : 'Tambah pengguna' }),
+      h('label', {}, 'Username', f.username), h('label', {}, 'Nama', f.nama),
+      h('label', {}, 'Email (wajib, untuk kode OTP)', f.email), h('label', {}, 'Peran', f.role), u ? h('label', {}, 'Status', f.active) : null, err,
+      h('div', { class: 'row end' }, h('button', { class: 'btn ghost', text: 'Batal', onclick: closeModal }),
+        h('button', { class: 'btn primary', text: 'Simpan', onclick: function () {
+          loading(true);
+          withToken('apiSaveUser', { username: f.username.value, nama: f.nama.value, email: f.email.value, role: f.role.value, active: f.active.value === '1' })
+            .then(function (r) { closeModal(); loadUsers(); if (r.tempPassword) showTemp(f.username.value.trim().toLowerCase(), r.tempPassword); else toast('Tersimpan.'); })
+            .catch(function (e) { msg(err, e.message, 'err'); }).finally(function () { loading(false); });
+        } }))]);
+  }
+
+  function resetPw(u) {
+    confirmModal('Reset password', [h('p', { text: 'Buat password sementara baru untuk ' + u.username + '? Sesi aktif pengguna ini akan diakhiri.' })], 'Reset', function () {
+      loading(true);
+      withToken('apiResetPassword', u.username).then(function (r) { showTemp(u.username, r.tempPassword); })
+        .catch(function (e) { toast(e.message); }).finally(function () { loading(false); });
+    });
+  }
+
+  function showTemp(username, pw) {
+    openModal([h('h3', { text: 'Password sementara' }), h('p', { text: 'Username: ' + username }), h('code', { class: 'secret', text: pw }),
+      h('p', { class: 'hint', text: 'Sampaikan langsung atau lewat saluran terpisah, jangan lewat grup. Password ini hanya ditampilkan sekali dan wajib diganti saat login pertama.' }),
+      h('div', { class: 'row end' }, h('button', { class: 'btn primary', text: 'Selesai', onclick: closeModal }))]);
+  }
+
+  /* ================= AUDIT / PENGATURAN / AKUN ================= */
+  $('btnAuditRefresh').addEventListener('click', loadAudit);
+  function loadAudit() {
+    withToken('apiGetAudit').then(function (list) {
+      var t = clear($('tblAudit'));
+      append(t, dataTable([['Waktu', 'waktu'], ['Pengguna', 'username'], ['Aksi', 'aksi'], ['Keterangan', 'ket']], list).childNodes);
+    }).catch(function (err) { toast(err.message); });
+  }
+
+  function loadConfig() {
+    withToken('apiGetConfig').then(function (cfg) {
+      var form = $('frmCfg');
+      Object.keys(cfg).forEach(function (k) { if (form.elements[k]) form.elements[k].value = String(cfg[k]).toUpperCase() === 'TRUE' || String(cfg[k]).toUpperCase() === 'FALSE' ? String(cfg[k]).toUpperCase() : cfg[k]; });
+      if (cfg.SESSION_MINUTES) IDLE_MINUTES = Number(cfg.SESSION_MINUTES) || 30;
+    }).catch(function (err) { toast(err.message); });
+  }
+  $('frmCfg').addEventListener('submit', function (e) {
+    e.preventDefault();
+    var form = this, data = {};
+    Array.prototype.forEach.call(form.elements, function (el) { if (el.name) data[el.name] = el.value; });
+    loading(true);
+    withToken('apiSaveConfig', data).then(function (cfg) { msg($('cfgMsg'), 'Pengaturan tersimpan.', 'ok'); IDLE_MINUTES = Number(cfg.SESSION_MINUTES) || 30; $('tbSatker').textContent = cfg.NAMA_SATKER; })
+      .catch(function (err) { msg($('cfgMsg'), err.message, 'err'); }).finally(function () { loading(false); });
+  });
+
+  $('frmPw').addEventListener('submit', function (e) {
+    e.preventDefault();
+    if ($('pwNew').value !== $('pwNew2').value) return msg($('pwMsg'), 'Ulangan password baru tidak sama.', 'err');
+    loading(true);
+    withToken('apiChangePassword', $('pwOld').value, $('pwNew').value).then(function () {
+      ['pwOld', 'pwNew', 'pwNew2'].forEach(function (id) { $(id).value = ''; });
+      msg($('pwMsg'), 'Password berhasil diganti.', 'ok');
+    }).catch(function (err) { msg($('pwMsg'), err.message, 'err'); }).finally(function () { loading(false); });
+  });
+
+  /* ================= MODAL ================= */
+  function openModal(children) { var c = clear($('modalCard')); append(c, children); show($('modal'), true); }
+  function closeModal() { show($('modal'), false); clear($('modalCard')); }
+  function confirmModal(title, body, okText, onOk, danger) {
+    openModal([h('h3', { text: title }), body, h('div', { class: 'row end' },
+      h('button', { class: 'btn ghost', text: 'Batal', onclick: closeModal }),
+      h('button', { class: 'btn ' + (danger ? 'danger' : 'primary'), text: okText, onclick: function () { closeModal(); onOk(); } }))]);
+  }
+  $('modal').addEventListener('click', function (e) { if (e.target === this) closeModal(); });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeModal(); });
+
+  $('inUser').focus();
+})();

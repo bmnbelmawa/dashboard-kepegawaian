@@ -1,0 +1,57 @@
+# Dashboard Kepegawaian — Direktorat Belmawa
+
+Dashboard pemantauan demografi pegawai: golongan, jenis pegawai, kedudukan, piramida usia, masa kerja, jenis & kelas jabatan, lama menjabat, pendidikan, unit organisasi, proyeksi pensiun, dan proyeksi kenaikan pangkat. Sumber datanya file Excel **Daftar Nominatif** dari aplikasi kepegawaian.
+
+> **Repo ini tidak berisi data pegawai.** Isinya hanya kode tampilan. Data tersimpan di Google Spreadsheet privat milik pengelola dan hanya bisa diakses lewat login aplikasi + kode OTP email.
+
+## Arsitektur
+
+```
+Browser (GitHub Pages: index.html, app.js)  ──POST {fn,args}──▶  Apps Script (doPost)  ──▶  Spreadsheet privat
+        │                                                              │
+        └─ file Excel dibaca DI BROWSER, hanya kolom terpetakan dikirim ─┘
+```
+
+| Folder / file | Isi |
+|---|---|
+| `index.html`, `app.js`, `styles.css` | Frontend (GitHub Pages) |
+| `config.js` | **Satu-satunya yang diubah:** URL Web App Apps Script |
+| `apps-script/` | Kode backend untuk ditempel ke proyek Apps Script |
+
+## Pemasangan
+
+### A. Backend (Apps Script)
+1. Buka script.google.com, buat **New project** dengan akun kantor pemilik data.
+2. Tempel `apps-script/Code.gs` ke `Code.gs`. File `Index`, `Styles`, dan `App` (HTML) opsional; hanya dipakai kalau ingin aplikasi juga bisa dibuka langsung dari URL Apps Script.
+3. Jalankan fungsi **`setup`** sekali, lalu lihat **Execution log** untuk mengambil username `admin` dan password sementaranya.
+4. Klik **Deploy → New deployment → Web app**, lalu atur:
+   - Execute as: **Me**
+   - Who has access: **Anyone** (wajib agar GitHub Pages bisa memanggil backend; keamanan dijaga oleh login aplikasi + OTP)
+5. Salin URL yang berakhiran `/exec`.
+
+> Setiap kali `Code.gs` diubah, buka **Deploy → Manage deployments → Edit → Version: New version → Deploy**. URL-nya tetap sama.
+
+### B. Frontend (GitHub Pages)
+1. Edit `config.js` dan isi `window.KEPEG_API` dengan URL `/exec` dari langkah A.5.
+2. Buka **Settings → Pages**, pilih **Source: Deploy from a branch**, lalu **Branch: main / (root)**.
+3. Aplikasi bisa diakses di `https://bmnbelmawa.github.io/dashboard-kepegawaian/`.
+
+## Keamanan
+
+| Lapisan | Penerapan |
+|---|---|
+| Tanpa data di repo | Hanya kode. `.gitignore` menolak `*.xlsx`, `*.xls`, `*.csv`, `*.json` |
+| File Excel tidak diunggah | Dibaca di browser; hanya kolom yang dipetakan yang dikirim |
+| Minimisasi data | Database hanya menyimpan 18 kolom yang diperlukan |
+| Login berlapis | Password (HMAC-SHA256 + salt + pepper rahasia) **+ OTP email wajib** |
+| Anti tebak | Kunci akun 15 menit setelah 5x salah; jeda login global setelah 100 kegagalan per 10 menit |
+| Sesi | Token acak hanya di memori halaman (tanpa cookie/localStorage); habis bila 30 menit tidak aktif |
+| Hak akses dicek di server | ADMIN / PENGELOLA (NIP disamarkan) / PIMPINAN (agregat saja, kelompok < 3 orang disembunyikan) |
+| API terbatas | `doPost` hanya menerima fungsi dalam daftar putih (`API_FUNCS`) |
+| Browser | Content-Security-Policy ketat, `no-referrer`, Chart.js dengan Subresource Integrity, semua teks dirender lewat `textContent` |
+| Audit | Login, kegagalan, impor, akses daftar pegawai, dan perubahan pengguna/pengaturan dicatat |
+
+**Wajib dijaga pemilik:** jangan bagikan Spreadsheet database maupun proyek Apps Script ke siapa pun, aktifkan verifikasi 2 langkah di akun Google pemilik, dan nonaktifkan akun aplikasi pegawai yang pindah atau berhenti.
+
+## Format impor
+Kolom Daftar Nominatif (Nama, NIP, Jabatan, Jenis Jabatan, TMT Jabatan, Golongan, Jenis Pegawai, Kedudukan PNS, Unit Organisasi, Unor Induk, Kelas Jabatan) terdeteksi otomatis. Tanggal lahir, TMT CPNS, dan jenis kelamin diturunkan dari NIP 18 digit. Tambahkan kolom **Pendidikan Terakhir** dan **TMT Golongan** saat ekspor untuk mengaktifkan grafik pendidikan dan proyeksi kenaikan pangkat.

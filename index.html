@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://cdn.jsdelivr.net https://cdn.sheetjs.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src https://script.google.com https://script.googleusercontent.com; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Dashboard Kepegawaian</title>
+  <link rel="icon" href="data:,">
+  <meta name="robots" content="noindex, nofollow">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <!-- ===================== LOGIN ===================== -->
+  <section id="scrLogin" class="auth">
+    <div class="auth-card">
+      <div class="auth-brand">
+        <div class="logo-dot">K</div>
+        <div>
+          <div class="auth-title">Dashboard Kepegawaian</div>
+          <div class="auth-sub">Akses terbatas — data bersifat rahasia</div>
+        </div>
+      </div>
+
+      <form id="frmLogin" autocomplete="on">
+        <label>Username<input id="inUser" name="username" autocomplete="username" required maxlength="32"></label>
+        <label>Password<input id="inPass" name="password" type="password" autocomplete="current-password" required maxlength="128"></label>
+        <button class="btn primary block" type="submit">Masuk</button>
+      </form>
+
+      <form id="frmOtp" class="hidden" autocomplete="off">
+        <p class="muted">Kode 6 digit telah dikirim ke <b id="otpEmail"></b>. Berlaku 5 menit.</p>
+        <label>Kode verifikasi<input id="inOtp" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required autocomplete="one-time-code"></label>
+        <button class="btn primary block" type="submit">Verifikasi</button>
+        <button class="btn ghost block" type="button" id="btnOtpBack">Kembali</button>
+      </form>
+
+      <form id="frmForceChange" class="hidden" autocomplete="off">
+        <p class="muted">Ini login pertama atau password Anda baru direset. Silakan buat password baru.</p>
+        <label>Password sementara<input id="fcOld" type="password" required autocomplete="current-password"></label>
+        <label>Password baru<input id="fcNew" type="password" required minlength="10" autocomplete="new-password"></label>
+        <label>Ulangi password baru<input id="fcNew2" type="password" required minlength="10" autocomplete="new-password"></label>
+        <p class="hint">Minimal 10 karakter, kombinasi huruf dan angka.</p>
+        <button class="btn primary block" type="submit">Simpan &amp; lanjut</button>
+      </form>
+
+      <div id="authMsg" class="msg hidden" role="alert"></div>
+      <p class="auth-foot">Aktivitas di aplikasi ini dicatat. Jangan membagikan akun atau tangkapan layar data pegawai.</p>
+    </div>
+  </section>
+
+  <!-- ===================== APP ===================== -->
+  <section id="scrApp" class="hidden">
+    <header class="topbar">
+      <div class="tb-left">
+        <div class="logo-dot sm">K</div>
+        <div>
+          <div class="tb-title">Dashboard Kepegawaian</div>
+          <div class="tb-sub" id="tbSatker"></div>
+        </div>
+      </div>
+      <div class="tb-right">
+        <span class="role-chip" id="tbRole"></span>
+        <span class="tb-user" id="tbUser"></span>
+        <button class="btn ghost light sm" id="btnLogout">Keluar</button>
+      </div>
+    </header>
+
+    <nav class="tabs" id="tabs">
+      <button data-tab="dash" class="active">Dashboard</button>
+      <button data-tab="list" data-roles="ADMIN,PENGELOLA">Daftar Pegawai</button>
+      <button data-tab="import" data-roles="ADMIN">Impor Data</button>
+      <button data-tab="users" data-roles="ADMIN">Pengguna</button>
+      <button data-tab="audit" data-roles="ADMIN">Log Audit</button>
+      <button data-tab="settings" data-roles="ADMIN">Pengaturan</button>
+      <button data-tab="account">Akun Saya</button>
+    </nav>
+
+    <main class="wrap">
+      <!-- DASHBOARD -->
+      <div class="tab" id="tab-dash">
+        <div class="filters" id="filters">
+          <select data-f="unit"><option value="">Semua unit organisasi</option></select>
+          <select data-f="status"><option value="">Semua jenis pegawai</option></select>
+          <select data-f="kedudukan"><option value="">Semua kedudukan</option></select>
+          <select data-f="jenis_jabatan"><option value="">Semua jenis jabatan</option></select>
+          <select data-f="ruang"><option value="">Semua golongan</option></select>
+          <select data-f="jk"><option value="">L &amp; P</option><option value="L">Laki-laki</option><option value="P">Perempuan</option></select>
+          <button class="btn ghost sm" id="btnReset">Reset</button>
+        </div>
+        <div class="asof" id="asOf"></div>
+        <div id="dashEmpty" class="empty hidden"></div>
+        <div id="dashBody">
+          <div class="kpis" id="kpis"></div>
+          <div class="grid" id="charts"></div>
+          <div id="lists"></div>
+          <div id="quality" class="quality"></div>
+        </div>
+      </div>
+
+      <!-- DAFTAR -->
+      <div class="tab hidden" id="tab-list">
+        <div class="card">
+          <div class="card-h">
+            <h3>Daftar Pegawai</h3>
+            <div class="row">
+              <input id="qList" placeholder="Cari nama / NIP / jabatan / unit" maxlength="60">
+              <button class="btn primary sm" id="btnSearch">Cari</button>
+            </div>
+          </div>
+          <p class="hint" id="listInfo">Filter pada tab Dashboard juga berlaku di sini.</p>
+          <div class="tbl-wrap"><table class="tbl" id="tblList"></table></div>
+        </div>
+      </div>
+
+      <!-- IMPOR -->
+      <div class="tab hidden" id="tab-import">
+        <div class="card">
+          <h3>Impor Data dari Excel</h3>
+          <div class="secure-note">
+            <b>Bagaimana file Anda diproses:</b> file dibaca <u>di browser ini</u>, tidak diunggah ke Google Drive.
+            Yang dikirim ke server hanya kolom yang dipetakan di bawah. Kolom lain di file diabaikan.
+            Data lama diganti seluruhnya oleh data baru.
+          </div>
+          <div class="drop" id="drop">
+            <input type="file" id="inFile" accept=".xlsx,.xls,.csv" hidden>
+            <p><b>Pilih file</b> atau tarik ke sini</p>
+            <p class="hint">Format .xlsx / .xls / .csv — misalnya Daftar Nominatif dari aplikasi kepegawaian</p>
+            <button class="btn primary sm" id="btnPick" type="button">Pilih file…</button>
+          </div>
+          <div id="mapArea" class="hidden">
+            <div class="row between">
+              <div><b id="mapFile"></b> · <span id="mapRows"></span></div>
+              <select id="mapSheet" class="hidden"></select>
+            </div>
+            <p class="hint">Pemetaan kolom terdeteksi otomatis. Periksa dan sesuaikan bila perlu. Contoh nilai disamarkan.</p>
+            <div class="tbl-wrap"><table class="tbl" id="tblMap"></table></div>
+            <div class="row end">
+              <button class="btn ghost" id="btnCancelImp">Batal</button>
+              <button class="btn primary" id="btnDoImp">Impor &amp; ganti data</button>
+            </div>
+          </div>
+          <div id="impMsg" class="msg hidden"></div>
+        </div>
+        <div class="card">
+          <h3>Riwayat Impor</h3>
+          <div class="tbl-wrap"><table class="tbl" id="tblImports"></table></div>
+          <div class="danger-zone">
+            <b>Hapus semua data pegawai</b>
+            <p class="hint">Gunakan bila data harus dikosongkan. Riwayat impor dan log audit tetap tersimpan.</p>
+            <button class="btn danger sm" id="btnWipe">Hapus semua data…</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- PENGGUNA -->
+      <div class="tab hidden" id="tab-users">
+        <div class="card">
+          <div class="card-h"><h3>Pengguna</h3><button class="btn primary sm" id="btnAddUser">+ Tambah pengguna</button></div>
+          <div class="role-help">
+            <div><b>ADMIN</b>: semua fitur, termasuk impor, kelola pengguna, log audit, dan NIP lengkap.</div>
+            <div><b>PENGELOLA</b>: dashboard, daftar pegawai, serta daftar pensiun &amp; KP (NIP disamarkan).</div>
+            <div><b>PIMPINAN</b>: dashboard angka agregat saja, tanpa nama/NIP.</div>
+          </div>
+          <div class="tbl-wrap"><table class="tbl" id="tblUsers"></table></div>
+        </div>
+      </div>
+
+      <!-- AUDIT -->
+      <div class="tab hidden" id="tab-audit">
+        <div class="card">
+          <div class="card-h"><h3>Log Audit (300 terakhir)</h3><button class="btn ghost sm" id="btnAuditRefresh">Muat ulang</button></div>
+          <div class="tbl-wrap"><table class="tbl" id="tblAudit"></table></div>
+        </div>
+      </div>
+
+      <!-- PENGATURAN -->
+      <div class="tab hidden" id="tab-settings">
+        <div class="card narrow">
+          <h3>Pengaturan</h3>
+          <form id="frmCfg" class="form-grid">
+            <label>Nama satker<input name="NAMA_SATKER" maxlength="120"></label>
+            <label>Batas waktu sesi tidak aktif (menit)<input name="SESSION_MINUTES" type="number" min="5" max="360"></label>
+            <label>Minimum jumlah orang per kelompok untuk peran PIMPINAN<input name="MIN_N_PIMPINAN" type="number" min="0" max="20"></label>
+            <label>BUP default (tahun)<input name="BUP_DEFAULT" type="number" min="50" max="70"></label>
+            <label>Samarkan NIP untuk PENGELOLA
+              <select name="MASK_NIP_PENGELOLA"><option value="TRUE">Ya</option><option value="FALSE">Tidak</option></select>
+            </label>
+            <p class="hint">BUP: JPT 60 th, JF Ahli Madya 60 th, JF Ahli Utama 65 th, lainnya memakai BUP default. Proyeksi bersifat indikatif.</p>
+            <button class="btn primary" type="submit">Simpan</button>
+          </form>
+          <div id="cfgMsg" class="msg hidden"></div>
+        </div>
+      </div>
+
+      <!-- AKUN -->
+      <div class="tab hidden" id="tab-account">
+        <div class="card narrow">
+          <h3>Ganti Password</h3>
+          <form id="frmPw" autocomplete="off" class="form-grid">
+            <label>Password lama<input id="pwOld" type="password" required autocomplete="current-password"></label>
+            <label>Password baru<input id="pwNew" type="password" required minlength="10" autocomplete="new-password"></label>
+            <label>Ulangi password baru<input id="pwNew2" type="password" required minlength="10" autocomplete="new-password"></label>
+            <button class="btn primary" type="submit">Simpan</button>
+          </form>
+          <div id="pwMsg" class="msg hidden"></div>
+        </div>
+      </div>
+    </main>
+    <footer class="foot">Data rahasia · Penggunaan tercatat di log audit · Sesi berakhir otomatis bila tidak aktif</footer>
+  </section>
+
+  <!-- MODAL -->
+  <div class="modal hidden" id="modal"><div class="modal-card" id="modalCard"></div></div>
+  <div class="loading hidden" id="loading"><div class="spinner"></div></div>
+  <div class="toast hidden" id="toast"></div>
+
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.js"
+    integrity="sha384-dug+JxfBvklEQdJ4AYuBBAIScUz0bVN73xpy273gcAwHjb3qI0fXmuYNaNfdyYJG" crossorigin="anonymous"></script>
+  <script src="config.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

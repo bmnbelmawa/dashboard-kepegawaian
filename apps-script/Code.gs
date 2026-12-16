@@ -1,0 +1,995 @@
+/**
+ * DASHBOARD KEPEGAWAIAN — Backend (Google Apps Script)
+ * ---------------------------------------------------------------------------
+ * Prinsip keamanan:
+ *  1. Data hanya disimpan di Spreadsheet milik pemilik skrip (tidak dibagikan).
+ *  2. File Excel DIBACA DI BROWSER admin; yang dikirim ke server hanya kolom yang
+ *     dipetakan (minimisasi data). File asli tidak pernah diunggah ke Drive.
+ *  3. Login aplikasi: password di-hash (HMAC-SHA256 + salt per user + pepper
+ *     rahasia di Script Properties, beriterasi), kode OTP via email (opsional),
+ *     penguncian setelah 5x gagal, sesi kedaluwarsa otomatis bila tidak aktif.
+ *  4. Hak akses berbasis peran, DICEK DI SERVER pada setiap panggilan:
+ *       ADMIN     : semua fitur (impor, pengguna, audit, pengaturan, NIP lengkap)
+ *       PENGELOLA : dashboard + daftar pegawai (NIP disamarkan) + daftar pensiun/KP
+ *       PIMPINAN  : dashboard agregat saja (tanpa nama/NIP)
+ *  5. Untuk PIMPINAN, kelompok yang hasil filternya < N orang tidak ditampilkan
+ *     agar individu tidak dapat dikenali dari angka agregat.
+ *  6. Semua aksi penting dicatat di AUDIT_LOG (tanpa data pribadi pegawai).
+ * ---------------------------------------------------------------------------
+ */
+
+var APP_NAME = 'Dashboard Kepegawaian';
+var ROLES = ['ADMIN', 'PENGELOLA', 'PIMPINAN'];
+var HASH_ITER = 400;
+var MAX_FAIL = 5;
+var LOCK_SECONDS = 15 * 60;
+var OTP_SECONDS = 5 * 60;
+var GLOBAL_MAX_FAIL = 100; // total login gagal (semua akun) per 10 menit
+
+var SH = { DATA: 'DATA_PEGAWAI', USERS: 'USERS', AUDIT: 'AUDIT_LOG', CONFIG: 'CONFIG', IMPORTS: 'IMPORT_LOG' };
+
+/** Kolom data yang disimpan — HANYA ini. Kolom lain dari Excel dibuang. */
+var FIELDS = ['nip', 'nama', 'jk', 'tgl_lahir', 'status', 'kedudukan', 'golongan', 'tmt_gol', 'jabatan',
+  'jenis_jabatan', 'jenjang', 'tmt_jabatan', 'pendidikan', 'jurusan', 'tmt_cpns', 'unit_kerja', 'unor_induk', 'kelas_jabatan'];
+var DATA_COLS = 'A:' + String.fromCharCode(64 + FIELDS.length);
+
+var USER_HEADERS = ['username', 'nama', 'email', 'role', 'salt', 'hash', 'active', 'must_change', 'created', 'last_login'];
+var IMPORT_HEADERS = ['waktu', 'oleh', 'nama_file', 'jumlah', 'pns', 'cpns', 'pppk', 'lainnya', 'laki', 'perempuan', 'peringatan'];
+
+var DEFAULT_CONFIG = {
+  NAMA_SATKER: 'Direktorat Pembelajaran dan Kemahasiswaan',
+  SESSION_MINUTES: '30',
+  MIN_N_PIMPINAN: '3',
+  BUP_DEFAULT: '58',
+  MASK_NIP_PENGELOLA: 'TRUE'
+};
+
+var GOL_ORDER = ['I/a', 'I/b', 'I/c', 'I/d', 'II/a', 'II/b', 'II/c', 'II/d', 'III/a', 'III/b', 'III/c', 'III/d',
+  'IV/a', 'IV/b', 'IV/c', 'IV/d', 'IV/e'];
+var ROMAN = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII', 'XIII', 'XIV', 'XV', 'XVI', 'XVII'];
+var PPPK_ORDER = ROMAN.map(function (r) { return 'PPPK ' + r; });
+var PEND_ORDER = ['SD', 'SMP', 'SMA', 'D1', 'D2', 'D3', 'D4', 'S1', 'S2', 'S3'];
+var JJ_ORDER = ['JPT', 'Administrator', 'Pengawas', 'Struktural', 'Fungsional', 'Pelaksana'];
+var STATUS_ORDER = ['PNS', 'CPNS', 'PPPK', 'Non-ASN'];
+var USIA_BINS = [['< 25', 0, 24], ['25–29', 25, 29], ['30–34', 30, 34], ['35–39', 35, 39], ['40–44', 40, 44],
+  ['45–49', 45, 49], ['50–54', 50, 54], ['55–59', 55, 59], ['≥ 60', 60, 200]];
+var MK_BINS = [['< 5 th', 0, 4], ['5–9 th', 5, 9], ['10–14 th', 10, 14], ['15–19 th', 15, 19], ['20–24 th', 20, 24],
+  ['25–29 th', 25, 29], ['≥ 30 th', 30, 200]];
+var UNKNOWN = 'Tidak diketahui';
+
+/* =========================================================================
+ * WEB APP
+ * ========================================================================= */
+function doGet() {
+  // Sengaja TIDAK memakai XFrameOptionsMode.ALLOWALL: halaman data rahasia tidak boleh di-embed situs lain.
+  return HtmlService.createTemplateFromFile('Index').evaluate()
+    .setTitle(APP_NAME)
+    .addMetaTag('viewport', 'width=device-width, initial-scale=1');
+}
+
+/**
+ * API untuk frontend di GitHub Pages. Frontend mengirim POST text/plain berisi
+ * {fn, args}. Hanya fungsi dalam daftar API_FUNCS yang bisa dipanggil.
+ */
+var API_FUNCS = {
+  apiLogin: function (a) { return apiLogin(a[0], a[1]); },
+  apiVerifyOtp: function (a) { return apiVerifyOtp(a[0], a[1]); },
+  apiLogout: function (a) { return apiLogout(a[0]); },
+  apiChangePassword: function (a) { return apiChangePassword(a[0], a[1], a[2]); },
+  apiGetMeta: function (a) { return apiGetMeta(a[0]); },
+  apiGetDashboard: function (a) { return apiGetDashboard(a[0], a[1]); },
+  apiGetDetail: function (a) { return apiGetDetail(a[0], a[1], a[2]); },
+  apiImport: function (a) { return apiImport(a[0], a[1], a[2]); },
+  apiDeleteAllData: function (a) { return apiDeleteAllData(a[0], a[1]); },
+  apiListUsers: function (a) { return apiListUsers(a[0]); },
+  apiSaveUser: function (a) { return apiSaveUser(a[0], a[1]); },
+  apiResetPassword: function (a) { return apiResetPassword(a[0], a[1]); },
+  apiGetAudit: function (a) { return apiGetAudit(a[0]); },
+  apiGetImports: function (a) { return apiGetImports(a[0]); },
+  apiGetConfig: function (a) { return apiGetConfig(a[0]); },
+  apiSaveConfig: function (a) { return apiSaveConfig(a[0], a[1]); }
+};
+
+function doPost(e) {
+  var out;
+  try {
+    var body = JSON.parse((e && e.postData && e.postData.contents) || '{}');
+    var fn = API_FUNCS.hasOwnProperty(body.fn) ? API_FUNCS[body.fn] : null;
+    var args = Array.isArray(body.args) ? body.args.slice(0, 5) : [];
+    out = fn ? fn(args) : { ok: false, error: 'Permintaan tidak dikenal.' };
+  } catch (err) {
+    out = { ok: false, error: 'Permintaan tidak valid.' };
+  }
+  return ContentService.createTextOutput(JSON.stringify(out)).setMimeType(ContentService.MimeType.JSON);
+}
+
+function include(name) {
+  return HtmlService.createHtmlOutputFromFile(name).getContent();
+}
+
+/* =========================================================================
+ * SETUP — jalankan SEKALI dari editor Apps Script (pilih fungsi setup → Run)
+ * ========================================================================= */
+function setup() {
+  var props = PropertiesService.getScriptProperties();
+  if (!props.getProperty('PEPPER')) props.setProperty('PEPPER', randomToken_() + randomToken_());
+
+  var ss;
+  var id = props.getProperty('SPREADSHEET_ID');
+  if (id) {
+    ss = SpreadsheetApp.openById(id);
+  } else {
+    ss = SpreadsheetApp.create('DB Dashboard Kepegawaian (RAHASIA - jangan dibagikan)');
+    props.setProperty('SPREADSHEET_ID', ss.getId());
+  }
+  ensureSheet_(ss, SH.DATA, FIELDS);
+  ensureSheet_(ss, SH.USERS, USER_HEADERS);
+  ensureSheet_(ss, SH.AUDIT, ['waktu', 'username', 'aksi', 'keterangan']);
+  ensureSheet_(ss, SH.IMPORTS, IMPORT_HEADERS);
+  var cfgSheet = ensureSheet_(ss, SH.CONFIG, ['kunci', 'nilai']);
+  var existing = readConfigRaw_(cfgSheet);
+  Object.keys(DEFAULT_CONFIG).forEach(function (k) {
+    if (!(k in existing)) cfgSheet.appendRow([k, DEFAULT_CONFIG[k]]);
+  });
+  var first = ss.getSheetByName('Sheet1') || ss.getSheetByName('Lembar1');
+  if (first && ss.getSheets().length > 1) ss.deleteSheet(first);
+
+  // Kolom teks agar NIP 18 digit tidak berubah jadi notasi ilmiah
+  ss.getSheetByName(SH.DATA).getRange(DATA_COLS).setNumberFormat('@');
+
+  var users = getUsers_();
+  var msg;
+  if (!users.length) {
+    var temp = 'Adm-' + randomToken_().slice(0, 10);
+    createUser_({ username: 'admin', nama: 'Administrator', email: Session.getEffectiveUser().getEmail(), role: 'ADMIN' }, temp, true);
+    msg = 'Akun awal dibuat. Username: admin | Password sementara: ' + temp +
+      ' (wajib diganti saat login pertama). Kode OTP dikirim ke ' + Session.getEffectiveUser().getEmail();
+  } else {
+    msg = 'Setup selesai. Pengguna sudah ada (' + users.length + ' akun).';
+  }
+  audit_('system', 'SETUP', 'Setup dijalankan');
+  Logger.log(msg);
+  Logger.log('Spreadsheet database: ' + ss.getUrl());
+  return msg;
+}
+
+/** Darurat: reset password admin dari editor bila lupa. Jalankan manual, lihat Log. */
+function resetAdminPassword() {
+  var temp = 'Adm-' + randomToken_().slice(0, 10);
+  var sh = db_().getSheetByName(SH.USERS);
+  var rows = sh.getDataRange().getValues();
+  for (var i = 1; i < rows.length; i++) {
+    if (String(rows[i][0]).toLowerCase() === 'admin') {
+      var salt = randomToken_();
+      sh.getRange(i + 1, 5, 1, 4).setValues([[salt, hashPw_(temp, salt), 'TRUE', 'TRUE']]);
+      audit_('system', 'RESET_ADMIN', 'Reset password admin dari editor');
+      Logger.log('Password sementara admin: ' + temp);
+      return;
+    }
+  }
+  Logger.log('Akun admin tidak ditemukan.');
+}
+
+/* =========================================================================
+ * API — AUTENTIKASI
+ * ========================================================================= */
+function apiLogin(username, password) {
+  return safe_(function () {
+    username = String(username || '').trim().toLowerCase();
+    password = String(password || '');
+    if (!username || !password) throw userErr_('Username dan password wajib diisi.');
+    var cache = CacheService.getScriptCache();
+    var failKey = 'fail_' + username;
+    var fails = Number(cache.get(failKey) || 0);
+    if (fails >= MAX_FAIL) throw userErr_('Akun dikunci sementara karena terlalu banyak percobaan. Coba lagi dalam 15 menit.');
+    var gfail = Number(cache.get('gfail') || 0);
+    if (gfail >= GLOBAL_MAX_FAIL) throw userErr_('Terlalu banyak percobaan masuk yang gagal. Layanan login dijeda 10 menit.');
+
+    var u = findUser_(username);
+    var ok = u && isTrue_(u.active) && constEq_(hashPw_(password, u.salt), u.hash);
+    if (!ok) {
+      cache.put(failKey, String(fails + 1), LOCK_SECONDS);
+      cache.put('gfail', String(gfail + 1), 600);
+      audit_(username, 'LOGIN_GAGAL', 'Percobaan ke-' + (fails + 1));
+      throw userErr_('Username atau password salah.');
+    }
+    cache.remove(failKey);
+
+    // OTP WAJIB: aplikasi dapat diakses dari internet (GitHub Pages), jadi password saja tidak cukup.
+    if (!u.email) throw userErr_('Akun ini belum memiliki email untuk kode verifikasi. Hubungi admin.');
+    {
+      var code = String(1000000 + (parseInt(randomToken_().slice(0, 8), 16) % 1000000)).slice(1);
+      var ticket = randomToken_();
+      cache.put('otp_' + ticket, JSON.stringify({ u: u.username, h: hashPw_(code, ticket), t: 0 }), OTP_SECONDS);
+      MailApp.sendEmail({
+        to: u.email,
+        subject: '[' + APP_NAME + '] Kode masuk: ' + code,
+        body: 'Kode masuk Anda: ' + code + '\n\nBerlaku 5 menit. Jangan berikan kode ini kepada siapa pun.\n' +
+          'Jika Anda tidak sedang masuk ke ' + APP_NAME + ', abaikan email ini dan segera hubungi admin.'
+      });
+      return { otpRequired: true, ticket: ticket, email: maskEmail_(u.email) };
+    }
+  });
+}
+
+function apiVerifyOtp(ticket, code) {
+  return safe_(function () {
+    var cache = CacheService.getScriptCache();
+    var raw = cache.get('otp_' + ticket);
+    if (!raw) throw userErr_('Kode sudah kedaluwarsa. Silakan masuk ulang.');
+    var o = JSON.parse(raw);
+    if (!constEq_(hashPw_(String(code || '').trim(), ticket), o.h)) {
+      o.t++;
+      if (o.t >= 5) { cache.remove('otp_' + ticket); audit_(o.u, 'OTP_GAGAL', '5x salah, tiket dibatalkan'); throw userErr_('Terlalu banyak kode salah. Silakan masuk ulang.'); }
+      cache.put('otp_' + ticket, JSON.stringify(o), OTP_SECONDS);
+      throw userErr_('Kode salah.');
+    }
+    cache.remove('otp_' + ticket);
+    var u = findUser_(o.u);
+    if (!u || !isTrue_(u.active)) throw userErr_('Akun tidak aktif.');
+    return startSession_(u);
+  });
+}
+
+function apiLogout(token) {
+  return safe_(function () {
+    var s = readSession_(token);
+    if (s) audit_(s.u, 'LOGOUT', '');
+    CacheService.getScriptCache().remove('sess_' + token);
+    return true;
+  });
+}
+
+function apiChangePassword(token, oldPw, newPw) {
+  return guard_(token, ROLES, function (s) {
+    var u = findUser_(s.u);
+    if (!constEq_(hashPw_(String(oldPw || ''), u.salt), u.hash)) throw userErr_('Password lama salah.');
+    validatePw_(newPw, u.username);
+    var salt = randomToken_();
+    updateUserFields_(u.username, { salt: salt, hash: hashPw_(newPw, salt), must_change: 'FALSE' });
+    audit_(s.u, 'GANTI_PASSWORD', '');
+    s.mc = false; putSession_(token, s);
+    return true;
+  }, true);
+}
+
+/* =========================================================================
+ * API — DASHBOARD
+ * ========================================================================= */
+function apiGetMeta(token) {
+  return guard_(token, ROLES, function (s) {
+    var cfg = getConfig_();
+    var recs = readRecords_();
+    var imports = readImports_();
+    var last = imports.length ? imports[imports.length - 1] : null;
+    return {
+      user: { username: s.u, nama: s.n, role: s.r },
+      satker: cfg.NAMA_SATKER,
+      total: recs.length,
+      lastImport: last ? { waktu: last.waktu, oleh: last.oleh, jumlah: last.jumlah } : null,
+      options: buildOptions_(recs)
+    };
+  });
+}
+
+function apiGetDashboard(token, filters) {
+  return guard_(token, ROLES, function (s) {
+    var cfg = getConfig_();
+    var recs = applyFilters_(readRecords_(), filters || {});
+    var minN = s.r === 'PIMPINAN' ? Number(cfg.MIN_N_PIMPINAN || 3) : 0;
+    if (minN && recs.length > 0 && recs.length < minN) {
+      return { suppressed: true, minN: minN, n: null };
+    }
+    var dash = computeDashboard_(recs, new Date(), cfg);
+    dash.trend = readImports_().slice(-12).map(function (r) { return { waktu: r.waktu, jumlah: Number(r.jumlah) }; });
+    if (s.r === 'PIMPINAN') { delete dash.lists; }
+    else dash.lists = maskLists_(dash.lists, s.r, cfg);
+    return dash;
+  });
+}
+
+function apiGetDetail(token, filters, query) {
+  return guard_(token, ['ADMIN', 'PENGELOLA'], function (s) {
+    var cfg = getConfig_();
+    var now = new Date();
+    var recs = applyFilters_(readRecords_(), filters || {});
+    var q = String(query || '').trim().toUpperCase();
+    if (q) recs = recs.filter(function (r) { return (r.nama + ' ' + r.nip + ' ' + r.jabatan + ' ' + r.unit_kerja).toUpperCase().indexOf(q) >= 0; });
+    var mask = s.r !== 'ADMIN' && isTrue_(cfg.MASK_NIP_PENGELOLA);
+    var rows = recs.map(function (r) {
+      var d = derive_(r, now, cfg);
+      return {
+        nip: mask ? maskNip_(r.nip) : r.nip, nama: r.nama, status: r.status + (r.kedudukan && r.kedudukan !== 'Aktif' ? ' · ' + r.kedudukan : ''), golongan: r.golongan || '',
+        kelas: r.kelas_jabatan,
+        jabatan: r.jabatan, jenis_jabatan: r.jenis_jabatan, pendidikan: r.pendidikan + (r.jurusan ? ' – ' + r.jurusan : ''),
+        unit_kerja: r.unit_kerja, usia: d.usia, masa_kerja: d.mkText, tmt_pensiun: d.tmtPensiun ? fmtMonth_(d.tmtPensiun) : ''
+      };
+    });
+    rows.sort(function (a, b) { return a.nama.localeCompare(b.nama); });
+    audit_(s.u, 'LIHAT_DAFTAR', 'Daftar pegawai (' + rows.length + ' baris)' + (q ? ', pencarian' : ''));
+    return { rows: rows.slice(0, 2000), total: rows.length, masked: mask };
+  });
+}
+
+/* =========================================================================
+ * API — IMPOR (ADMIN)
+ * ========================================================================= */
+/**
+ * rows: array objek berkunci FIELDS (sudah dipetakan di browser). Server tetap
+ * memvalidasi & menormalisasi ulang — data dari klien tidak dipercaya mentah.
+ */
+function apiImport(token, rows, fileName) {
+  return guard_(token, ['ADMIN'], function (s) {
+    if (!Array.isArray(rows) || !rows.length) throw userErr_('Tidak ada baris data.');
+    if (rows.length > 20000) throw userErr_('Terlalu banyak baris (maks 20.000).');
+    var warnings = [];
+    var seen = {};
+    var clean = [];
+    rows.forEach(function (raw, i) {
+      var r = normalizeRecord_(raw);
+      if (!r.nama && !r.nip) return; // baris kosong
+      if (r.nip) {
+        if (seen[r.nip]) { warnings.push('NIP ganda dilewati (baris ' + (i + 1) + ')'); return; }
+        seen[r.nip] = true;
+      }
+      clean.push(r);
+    });
+    if (!clean.length) throw userErr_('Tidak ada baris valid setelah validasi.');
+
+    var lock = LockService.getScriptLock();
+    lock.waitLock(30000);
+    try {
+      var sh = db_().getSheetByName(SH.DATA);
+      sh.clearContents();
+      var values = [FIELDS].concat(clean.map(function (r) { return FIELDS.map(function (f) { return r[f] || ''; }); }));
+      sh.getRange(DATA_COLS).setNumberFormat('@');
+      sh.getRange(1, 1, values.length, FIELDS.length).setValues(values);
+      SpreadsheetApp.flush();
+    } finally { lock.releaseLock(); }
+
+    var c = countBy_(clean, 'status'), g = countBy_(clean, 'jk');
+    var missing = qualityCounts_(clean);
+    Object.keys(missing).forEach(function (k) { if (missing[k] && missing[k] < clean.length) warnings.push(missing[k] + ' baris tanpa ' + k); });
+    db_().getSheetByName(SH.IMPORTS).appendRow([new Date(), s.u, String(fileName || '').slice(0, 120), clean.length,
+      c.PNS || 0, c.CPNS || 0, c.PPPK || 0, (c['Non-ASN'] || 0) + (c[UNKNOWN] || 0), g.L || 0, g.P || 0, warnings.slice(0, 5).join('; ')]);
+    audit_(s.u, 'IMPOR_DATA', clean.length + ' baris dari ' + String(fileName || '-').slice(0, 80));
+    return { imported: clean.length, warnings: warnings.slice(0, 50) };
+  });
+}
+
+function apiDeleteAllData(token, confirmText) {
+  return guard_(token, ['ADMIN'], function (s) {
+    if (confirmText !== 'HAPUS') throw userErr_('Ketik HAPUS untuk konfirmasi.');
+    var sh = db_().getSheetByName(SH.DATA);
+    sh.clearContents();
+    sh.getRange(1, 1, 1, FIELDS.length).setValues([FIELDS]);
+    audit_(s.u, 'HAPUS_SEMUA_DATA', '');
+    return true;
+  });
+}
+
+/* =========================================================================
+ * API — PENGGUNA, AUDIT, PENGATURAN (ADMIN)
+ * ========================================================================= */
+function apiListUsers(token) {
+  return guard_(token, ['ADMIN'], function () {
+    return getUsers_().map(function (u) {
+      return { username: u.username, nama: u.nama, email: u.email, role: u.role, active: isTrue_(u.active), last_login: u.last_login ? fmtDateTime_(u.last_login) : '' };
+    });
+  });
+}
+
+function apiSaveUser(token, data) {
+  return guard_(token, ['ADMIN'], function (s) {
+    var username = String(data.username || '').trim().toLowerCase();
+    if (!/^[a-z0-9._-]{3,32}$/.test(username)) throw userErr_('Username 3–32 karakter: huruf kecil, angka, titik, garis bawah, strip.');
+    if (ROLES.indexOf(data.role) < 0) throw userErr_('Peran tidak valid.');
+    var email = String(data.email || '').trim();
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw userErr_('Email wajib diisi dengan format yang benar (dipakai untuk kode OTP).');
+    var exist = findUser_(username);
+    if (exist) {
+      if (username === s.u && (data.role !== 'ADMIN' || data.active === false)) throw userErr_('Anda tidak dapat menurunkan peran / menonaktifkan akun sendiri.');
+      updateUserFields_(username, { nama: String(data.nama || '').slice(0, 80), email: email, role: data.role, active: data.active === false ? 'FALSE' : 'TRUE' });
+      if (data.active === false) killSessionsOf_(username);
+      audit_(s.u, 'UBAH_PENGGUNA', username + ' → ' + data.role + (data.active === false ? ' (nonaktif)' : ''));
+      return { ok: true };
+    }
+    var temp = 'Tmp-' + randomToken_().slice(0, 10);
+    createUser_({ username: username, nama: String(data.nama || '').slice(0, 80), email: email, role: data.role }, temp, true);
+    audit_(s.u, 'TAMBAH_PENGGUNA', username + ' (' + data.role + ')');
+    return { ok: true, tempPassword: temp };
+  });
+}
+
+function apiResetPassword(token, username) {
+  return guard_(token, ['ADMIN'], function (s) {
+    var u = findUser_(username);
+    if (!u) throw userErr_('Pengguna tidak ditemukan.');
+    var temp = 'Tmp-' + randomToken_().slice(0, 10);
+    var salt = randomToken_();
+    updateUserFields_(u.username, { salt: salt, hash: hashPw_(temp, salt), must_change: 'TRUE' });
+    killSessionsOf_(u.username);
+    CacheService.getScriptCache().remove('fail_' + u.username);
+    audit_(s.u, 'RESET_PASSWORD', u.username);
+    return { tempPassword: temp };
+  });
+}
+
+function apiGetAudit(token) {
+  return guard_(token, ['ADMIN'], function () {
+    var sh = db_().getSheetByName(SH.AUDIT);
+    var n = sh.getLastRow();
+    if (n < 2) return [];
+    var start = Math.max(2, n - 299);
+    return sh.getRange(start, 1, n - start + 1, 4).getValues().reverse().map(function (r) {
+      return { waktu: fmtDateTime_(r[0]), username: r[1], aksi: r[2], ket: r[3] };
+    });
+  });
+}
+
+function apiGetImports(token) {
+  return guard_(token, ['ADMIN'], function () {
+    return readImports_().reverse().map(function (r) { return { waktu: fmtDateTime_(r.tgl), oleh: r.oleh, file: String(r.nama_file), jumlah: Number(r.jumlah), peringatan: String(r.peringatan || '') }; });
+  });
+}
+
+function apiGetConfig(token) {
+  return guard_(token, ['ADMIN'], function () { return getConfig_(); });
+}
+
+function apiSaveConfig(token, cfg) {
+  return guard_(token, ['ADMIN'], function (s) {
+    var sh = db_().getSheetByName(SH.CONFIG);
+    var rows = sh.getDataRange().getValues();
+    var allowed = Object.keys(DEFAULT_CONFIG);
+    var changed = [];
+    allowed.forEach(function (k) {
+      if (!(k in cfg)) return;
+      var v = String(cfg[k]).slice(0, 120);
+      if (k === 'SESSION_MINUTES' && !(Number(v) >= 5 && Number(v) <= 360)) throw userErr_('Durasi sesi 5–360 menit.');
+      if (k === 'MIN_N_PIMPINAN' && !(Number(v) >= 0 && Number(v) <= 20)) throw userErr_('Batas minimum 0–20.');
+      if (k === 'BUP_DEFAULT' && !(Number(v) >= 50 && Number(v) <= 70)) throw userErr_('BUP 50–70.');
+      for (var i = 1; i < rows.length; i++) if (rows[i][0] === k) { if (String(rows[i][1]) !== v) { sh.getRange(i + 1, 2).setValue(v); changed.push(k); } return; }
+      sh.appendRow([k, v]); changed.push(k);
+    });
+    audit_(s.u, 'UBAH_PENGATURAN', changed.join(', '));
+    return getConfig_();
+  });
+}
+
+/* =========================================================================
+ * PERHITUNGAN DASHBOARD (fungsi murni — mudah diuji)
+ * ========================================================================= */
+function computeDashboard_(recs, now, cfg) {
+  var n = recs.length;
+  var derived = recs.map(function (r) { return derive_(r, now, cfg); });
+  var sumAge = 0, cAge = 0, sumMk = 0, cMk = 0;
+  derived.forEach(function (d) {
+    if (d.usia !== null) { sumAge += d.usia; cAge++; }
+    if (d.mkYears !== null) { sumMk += d.mkYears + d.mkMonths / 12; cMk++; }
+  });
+
+  var periode = nextKpPeriode_(now);
+  var in12 = addMonths_(now, 12), in24 = addMonths_(now, 24);
+  var pensiun12 = 0, lewatBup = 0;
+  var pensiunList = [], kpList = [];
+  var pensiunPerTahun = {};
+  var y0 = now.getFullYear();
+  for (var y = y0; y <= y0 + 5; y++) pensiunPerTahun[y] = 0;
+
+  recs.forEach(function (r, i) {
+    var d = derived[i];
+    if (d.tmtPensiun) {
+      if (d.tmtPensiun < now) lewatBup++;
+      else if (d.tmtPensiun <= in12) pensiun12++;
+      var py = d.tmtPensiun.getFullYear();
+      if (py in pensiunPerTahun) pensiunPerTahun[py]++;
+      if (d.tmtPensiun <= in24) pensiunList.push({ nama: r.nama, nip: r.nip, golongan: r.golongan, jabatan: r.jabatan, unit_kerja: r.unit_kerja, bup: d.bup, tmt: d.tmtPensiun, lewat: d.tmtPensiun < now });
+    }
+    if (d.kpEligible) kpList.push({ nama: r.nama, nip: r.nip, golongan: r.golongan, tmt_gol: r.tmt_gol, jabatan: r.jabatan, unit_kerja: r.unit_kerja, naikKe: d.kpNext });
+  });
+  pensiunList.sort(function (a, b) { return a.tmt - b.tmt; });
+
+  var byStatus = countBy_(recs, 'status');
+  var byJk = countBy_(recs, 'jk');
+
+  var piramida = USIA_BINS.map(function (b) { return { label: b[0], L: 0, P: 0, X: 0 }; });
+  var mkBins = MK_BINS.map(function (b) { return { label: b[0], value: 0 }; });
+  var mkUnknown = 0, ageUnknown = 0;
+  derived.forEach(function (d, i) {
+    if (d.usia === null) ageUnknown++;
+    else for (var k = 0; k < USIA_BINS.length; k++) if (d.usia >= USIA_BINS[k][1] && d.usia <= USIA_BINS[k][2]) {
+      var jk = recs[i].jk === 'L' ? 'L' : recs[i].jk === 'P' ? 'P' : 'X'; piramida[k][jk]++; break;
+    }
+    if (d.mkYears === null) mkUnknown++;
+    else for (var m = 0; m < MK_BINS.length; m++) if (d.mkYears >= MK_BINS[m][1] && d.mkYears <= MK_BINS[m][2]) { mkBins[m].value++; break; }
+  });
+
+  var jabBins = [['< 1 th', 0, 0], ['1–2 th', 1, 2], ['3–4 th', 3, 4], ['5–9 th', 5, 9], ['≥ 10 th', 10, 200]].map(function (b) { return { label: b[0], lo: b[1], hi: b[2], value: 0 }; });
+  var jabCount = 0;
+  recs.forEach(function (r) {
+    var t = parseIso_(r.tmt_jabatan);
+    if (!t || t > now) return;
+    var yy = diffYM_(t, now).y; jabCount++;
+    for (var k = 0; k < jabBins.length; k++) if (yy >= jabBins[k].lo && yy <= jabBins[k].hi) { jabBins[k].value++; break; }
+  });
+  var has = function (f, bad) { return recs.some(function (r) { return r[f] && r[f] !== (bad || UNKNOWN); }); };
+  var kelas = countBy_(recs.filter(function (r) { return r.kelas_jabatan; }), 'kelas_jabatan');
+  var kelasArr = Object.keys(kelas).sort(function (a, b) { return Number(b) - Number(a); }).map(function (k) { return { label: 'Kelas ' + k, value: kelas[k] }; });
+
+  return {
+    n: n,
+    asOf: fmtDate_(now),
+    available: {
+      pendidikan: has('pendidikan'), tmt_gol: has('tmt_gol'), tgl_lahir: has('tgl_lahir'), tmt_cpns: has('tmt_cpns'),
+      tmt_jabatan: jabCount > 0, kelas_jabatan: kelasArr.length > 0, kedudukan: has('kedudukan', '-')
+    },
+    kpi: {
+      total: n,
+      pns: (byStatus.PNS || 0) + (byStatus.CPNS || 0),
+      cpns: byStatus.CPNS || 0,
+      pppk: byStatus.PPPK || 0,
+      nonAsn: byStatus['Non-ASN'] || 0,
+      laki: byJk.L || 0,
+      perempuan: byJk.P || 0,
+      rataUsia: cAge ? Math.round(sumAge / cAge * 10) / 10 : null,
+      rataMasaKerja: cMk ? Math.round(sumMk / cMk * 10) / 10 : null,
+      pensiun12: pensiun12,
+      lewatBup: lewatBup,
+      kpBerikut: kpList.length,
+      periodeKp: fmtDate_(periode)
+    },
+    charts: {
+      golongan: ordered_(countBy_(recs.filter(function (r) { return r.status !== 'Non-ASN'; }), 'golongan'), GOL_ORDER.concat(PPPK_ORDER)),
+      pendidikan: ordered_(countBy_(recs, 'pendidikan'), PEND_ORDER),
+      jenisJabatan: ordered_(countBy_(recs, 'jenis_jabatan'), JJ_ORDER),
+      status: ordered_(byStatus, STATUS_ORDER),
+      unit: sortedDesc_(countBy_(recs, 'unit_kerja')),
+      piramida: piramida,
+      usiaUnknown: ageUnknown,
+      masaKerja: mkBins,
+      masaKerjaUnknown: mkUnknown,
+      kedudukan: sortedDesc_(countBy_(recs.filter(function (r) { return r.kedudukan; }), 'kedudukan')),
+      lamaJabatan: jabBins.map(function (b) { return { label: b.label, value: b.value }; }),
+      kelasJabatan: kelasArr,
+      pensiunPerTahun: Object.keys(pensiunPerTahun).map(function (k) { return { label: k, value: pensiunPerTahun[k] }; })
+    },
+    lists: { pensiun: pensiunList, kp: kpList },
+    quality: qualityCounts_(recs)
+  };
+}
+
+function derive_(r, now, cfg) {
+  var out = { usia: null, mkYears: null, mkMonths: 0, mkText: '', tmtPensiun: null, bup: null, kpEligible: false, kpNext: '' };
+  var lahir = parseIso_(r.tgl_lahir);
+  if (lahir) out.usia = diffYM_(lahir, now).y;
+  var tmt = parseIso_(r.tmt_cpns);
+  if (tmt && tmt <= now) {
+    var mk = diffYM_(tmt, now);
+    out.mkYears = mk.y; out.mkMonths = mk.m; out.mkText = mk.y + ' th ' + mk.m + ' bl';
+  }
+  if (lahir && (r.status === 'PNS' || r.status === 'CPNS' || r.status === 'PPPK')) {
+    out.bup = bupFor_(r, cfg);
+    // TMT pensiun = tanggal 1 bulan berikutnya setelah mencapai BUP
+    out.tmtPensiun = new Date(lahir.getFullYear() + out.bup, lahir.getMonth() + 1, 1);
+  }
+  if (r.status === 'PNS' && r.golongan && GOL_ORDER.indexOf(r.golongan) >= 0 && r.golongan !== 'IV/e') {
+    var tg = parseIso_(r.tmt_gol);
+    var periode = nextKpPeriode_(now);
+    if (tg && new Date(tg.getFullYear() + 4, tg.getMonth(), tg.getDate()) <= periode) {
+      out.kpEligible = true;
+      out.kpNext = GOL_ORDER[GOL_ORDER.indexOf(r.golongan) + 1];
+    }
+  }
+  return out;
+}
+
+function bupFor_(r, cfg) {
+  var base = Number((cfg && cfg.BUP_DEFAULT) || 58);
+  if (r.jenis_jabatan === 'JPT') return Math.max(base, 60);
+  if (r.jenis_jabatan === 'Fungsional') {
+    if (r.jenjang === 'Ahli Utama') return Math.max(base, 65);
+    if (r.jenjang === 'Ahli Madya') return Math.max(base, 60);
+  }
+  return base;
+}
+
+function nextKpPeriode_(now) {
+  var y = now.getFullYear();
+  var apr = new Date(y, 3, 1), okt = new Date(y, 9, 1);
+  if (now < apr) return apr;
+  if (now < okt) return okt;
+  return new Date(y + 1, 3, 1);
+}
+
+function applyFilters_(recs, f) {
+  return recs.filter(function (r) {
+    if (f.unit && r.unit_kerja !== f.unit) return false;
+    if (f.status && r.status !== f.status) return false;
+    if (f.jenis_jabatan && r.jenis_jabatan !== f.jenis_jabatan) return false;
+    if (f.jk && r.jk !== f.jk) return false;
+    if (f.pendidikan && r.pendidikan !== f.pendidikan) return false;
+    if (f.kedudukan && r.kedudukan !== f.kedudukan) return false;
+    if (f.ruang) {
+      var g = r.golongan || '';
+      var ruang = g.indexOf('PPPK') === 0 ? 'PPPK' : g.split('/')[0];
+      if (ruang !== f.ruang) return false;
+    }
+    return true;
+  });
+}
+
+function buildOptions_(recs) {
+  var uniq = function (k) { var o = {}; recs.forEach(function (r) { if (r[k]) o[r[k]] = 1; }); return Object.keys(o); };
+  return {
+    unit: uniq('unit_kerja').sort(),
+    status: STATUS_ORDER.filter(function (s) { return uniq('status').indexOf(s) >= 0; }),
+    jenis_jabatan: JJ_ORDER.concat([UNKNOWN]).filter(function (s) { return uniq('jenis_jabatan').indexOf(s) >= 0; }),
+    pendidikan: PEND_ORDER.concat([UNKNOWN]).filter(function (s) { return uniq('pendidikan').indexOf(s) >= 0; }),
+    kedudukan: uniq('kedudukan').sort(),
+    ruang: ['I', 'II', 'III', 'IV', 'PPPK']
+  };
+}
+
+function maskLists_(lists, role, cfg) {
+  var mask = role !== 'ADMIN' && isTrue_(cfg.MASK_NIP_PENGELOLA);
+  return {
+    pensiun: lists.pensiun.map(function (p) { return { nama: p.nama, nip: mask ? maskNip_(p.nip) : p.nip, golongan: p.golongan, jabatan: p.jabatan, unit_kerja: p.unit_kerja, bup: p.bup, tmt: fmtDate_(p.tmt) + (p.lewat ? ' (lewat)' : '') }; }),
+    kp: lists.kp.map(function (p) { return { nama: p.nama, nip: mask ? maskNip_(p.nip) : p.nip, golongan: p.golongan, naikKe: p.naikKe, tmt_gol: p.tmt_gol ? fmtDate_(parseIso_(p.tmt_gol)) : '', jabatan: p.jabatan, unit_kerja: p.unit_kerja }; })
+  };
+}
+
+function qualityCounts_(recs) {
+  var q = { 'NIP': 0, 'tanggal lahir': 0, 'TMT CPNS': 0, 'golongan': 0, 'pendidikan': 0, 'jenis kelamin': 0, 'unit kerja': 0 };
+  recs.forEach(function (r) {
+    if (!r.nip) q['NIP']++;
+    if (!r.tgl_lahir) q['tanggal lahir']++;
+    if (!r.tmt_cpns && r.status !== 'Non-ASN') q['TMT CPNS']++;
+    if (!r.golongan && r.status !== 'Non-ASN') q['golongan']++;
+    if (r.pendidikan === UNKNOWN) q['pendidikan']++;
+    if (r.jk !== 'L' && r.jk !== 'P') q['jenis kelamin']++;
+    if (r.unit_kerja === UNKNOWN) q['unit kerja']++;
+  });
+  return q;
+}
+
+/* =========================================================================
+ * NORMALISASI DATA
+ * ========================================================================= */
+function normalizeRecord_(raw) {
+  var g = function (k) { return raw && raw[k] != null ? String(raw[k]).replace(/\s+/g, ' ').trim().slice(0, 200) : ''; };
+  var r = {};
+  r.nip = g('nip').replace(/[^0-9]/g, '');
+  r.nama = g('nama');
+  r.status = normStatus_(g('status'), r.nip);
+  r.jk = normJk_(g('jk'));
+  r.tgl_lahir = normDate_(g('tgl_lahir'));
+  r.tmt_cpns = normDate_(g('tmt_cpns'));
+  r.tmt_gol = normDate_(g('tmt_gol'));
+  // Lengkapi dari struktur NIP 18 digit (yyyymmdd lahir, yyyymm TMT CPNS, kode JK)
+  if (r.nip.length === 18) {
+    var lahir = r.nip.slice(0, 4) + '-' + r.nip.slice(4, 6) + '-' + r.nip.slice(6, 8);
+    var tmt = r.nip.slice(8, 12) + '-' + r.nip.slice(12, 14) + '-01';
+    if (!r.tgl_lahir && parseIso_(lahir)) r.tgl_lahir = lahir;
+    if (!r.tmt_cpns && parseIso_(tmt)) r.tmt_cpns = tmt;
+    if (!r.jk) r.jk = r.nip.charAt(14) === '1' ? 'L' : r.nip.charAt(14) === '2' ? 'P' : '';
+  }
+  r.golongan = normGol_(g('golongan'), r.status);
+  r.jabatan = g('jabatan');
+  var jj = classifyJabatan_(g('jenis_jabatan'), r.jabatan);
+  r.jenis_jabatan = jj;
+  r.jenjang = normJenjang_(g('jenjang') + ' ' + r.jabatan);
+  r.pendidikan = normPend_(g('pendidikan'));
+  r.jurusan = g('jurusan');
+  r.unit_kerja = g('unit_kerja') || UNKNOWN;
+  r.unor_induk = g('unor_induk');
+  r.kedudukan = normKedudukan_(g('kedudukan'));
+  r.tmt_jabatan = normDate_(g('tmt_jabatan'));
+  r.kelas_jabatan = g('kelas_jabatan').replace(/[^0-9]/g, '');
+  return r;
+}
+
+function normStatus_(v, nip) {
+  var s = v.toUpperCase();
+  if (/PPPK|P3K|PERJANJIAN KERJA/.test(s)) return 'PPPK';
+  if (/CPNS|CALON/.test(s)) return 'CPNS';
+  if (/PPNPN|HONOR|KONTRAK|NON[\s-]?ASN|OUTSOURC/.test(s)) return 'Non-ASN';
+  if (/PNS|PEGAWAI NEGERI|ASN/.test(s)) return 'PNS';
+  if (!s && nip && nip.length === 18) return 'PNS';
+  return s ? 'Non-ASN' : UNKNOWN;
+}
+
+function normKedudukan_(v) {
+  var s = v.toUpperCase();
+  if (!s) return '';
+  if (/^AKTIF$|^AKTIF\b/.test(s)) return 'Aktif';
+  if (/TUGAS BELAJAR/.test(s)) return 'Tugas Belajar';
+  if (/CLTN|DI LUAR TANGGUNGAN/.test(s)) return 'CLTN';
+  if (/DIPEKERJAKAN|DIPERBANTUKAN/.test(s)) return 'Dipekerjakan/Diperbantukan';
+  if (/PEMBERHENTIAN SEMENTARA/.test(s)) return 'Pemberhentian Sementara';
+  if (/MPP|MASA PERSIAPAN PENSIUN/.test(s)) return 'Masa Persiapan Pensiun';
+  return v.replace(/\s+/g, ' ').trim();
+}
+
+function normJk_(v) {
+  var s = v.toUpperCase();
+  if (/LAKI|PRIA|^L$|^1$|^M$|^MALE$/.test(s)) return 'L';
+  if (/PEREMPUAN|WANITA|^P$|^2$|^W$|^F$|^FEMALE$/.test(s)) return 'P';
+  return '';
+}
+
+function normGol_(v, status) {
+  var s = v.toUpperCase().replace(/\s+/g, ' ');
+  if (!s) return '';
+  var m = s.match(/\b(IV|III|II|I)\s*[\/\-.]?\s*([A-E])\b/);
+  if (m) return m[1] + '/' + m[2].toLowerCase();
+  m = s.match(/\b([1-4])\s*[\/\-.]?\s*([A-E])\b/);
+  if (m) return ROMAN[Number(m[1]) - 1] + '/' + m[2].toLowerCase();
+  if (status === 'PPPK') {
+    m = s.match(/^(?:PPPK\s*)?(?:GOL(?:ONGAN)?\.?\s*)?([IVX]{1,5}|\d{1,2})$/);
+    if (m) {
+      var idx = /^\d+$/.test(m[1]) ? Number(m[1]) - 1 : ROMAN.indexOf(m[1]);
+      if (idx >= 0 && idx < ROMAN.length) return 'PPPK ' + ROMAN[idx];
+    }
+  }
+  return '';
+}
+
+function normPend_(v) {
+  var s = v.toUpperCase();
+  if (!s) return UNKNOWN;
+  if (/\bS-?3\b|DOKTOR|STRATA\s*(3|III)\b|PH\.?\s?D/.test(s)) return 'S3';
+  if (/\bS-?2\b|MAGISTER|MASTER|STRATA\s*(2|II)\b|PASCA ?SARJANA|SPESIALIS/.test(s)) return 'S2';
+  if (/\bD-?IV\b|\bD-?4\b|DIPLOMA\s*(IV|4)\b|SARJANA TERAPAN|S-?1 TERAPAN/.test(s)) return 'D4';
+  if (/\bS-?1\b|SARJANA|STRATA\s*(1|I)\b/.test(s)) return 'S1';
+  if (/\bD-?III\b|\bD-?3\b|DIPLOMA\s*(III|3)\b/.test(s)) return 'D3';
+  if (/\bD-?II\b|\bD-?2\b|DIPLOMA\s*(II|2)\b/.test(s)) return 'D2';
+  if (/\bD-?I\b|\bD-?1\b|DIPLOMA\s*(I|1)\b/.test(s)) return 'D1';
+  if (/\bSMA\b|SLTA|\bSMK\b|\bSTM\b|SMEA|\bSMU\b|\bMA\b|PAKET C/.test(s)) return 'SMA';
+  if (/\bSMP\b|SLTP|\bMTS\b|PAKET B/.test(s)) return 'SMP';
+  if (/\bSD\b|SEKOLAH DASAR|\bMI\b|PAKET A/.test(s)) return 'SD';
+  return UNKNOWN;
+}
+
+function classifyJabatan_(jenis, jabatan) {
+  var J = String(jenis || '').toUpperCase(), T = String(jabatan || '').toUpperCase();
+  var level = function (x) {
+    if (/\bJPT\b|PIMPINAN TINGGI|ESELON\s*(I|II|1|2)\b|^DIREKTUR|DIREKTUR JENDERAL|SEKRETARIS DIREKTORAT JENDERAL/.test(x)) return 'JPT';
+    if (/ADMINISTRATOR|ESELON\s*(III|3)\b|KEPALA BAGIAN|KEPALA SUBDIREKTORAT|KASUBDIT|KABAG\b/.test(x)) return 'Administrator';
+    if (/PENGAWAS|ESELON\s*(IV|4)\b|KEPALA SUBBAGIAN|KASUBBAG|KEPALA SEKSI|KASI\b/.test(x)) return 'Pengawas';
+    return '';
+  };
+  var fung = /FUNGSIONAL|\bJF\b|\bJFT\b|AHLI (PERTAMA|MUDA|MADYA|UTAMA)|TERAMPIL|MAHIR|PENYELIA|PEMULA/;
+  var pel = /FUNGSIONAL UMUM|\bJFU\b|PELAKSANA/;
+  if (J) {
+    if (pel.test(J)) return 'Pelaksana';
+    if (fung.test(J)) return 'Fungsional';
+    if (/STRUKTURAL/.test(J) || level(J)) return level(J) || level(T) || 'Struktural';
+  }
+  if (!T) return UNKNOWN;
+  if (pel.test(T)) return 'Pelaksana';
+  if (fung.test(T)) return 'Fungsional';
+  return level(T) || 'Pelaksana';
+}
+
+function normJenjang_(v) {
+  var s = v.toUpperCase();
+  var list = ['Ahli Utama', 'Ahli Madya', 'Ahli Muda', 'Ahli Pertama', 'Penyelia', 'Mahir', 'Terampil', 'Pemula'];
+  for (var i = 0; i < list.length; i++) if (s.indexOf(list[i].toUpperCase()) >= 0) return list[i];
+  return '';
+}
+
+var BULAN_ID = { JAN: 1, JANUARI: 1, FEB: 2, FEBRUARI: 2, MAR: 3, MARET: 3, APR: 4, APRIL: 4, MEI: 5, MAY: 5, JUN: 6, JUNI: 6,
+  JUL: 7, JULI: 7, AGU: 8, AGT: 8, AGS: 8, AGUSTUS: 8, AUG: 8, SEP: 9, SEPT: 9, SEPTEMBER: 9, OKT: 10, OKTOBER: 10, OCT: 10,
+  NOV: 11, NOPEMBER: 11, NOVEMBER: 11, DES: 12, DESEMBER: 12, DEC: 12 };
+
+/** Terima: yyyy-mm-dd, dd-mm-yyyy, dd/mm/yyyy, "12 Januari 1985", nomor seri Excel. Keluaran ISO yyyy-mm-dd. */
+function normDate_(v) {
+  if (!v) return '';
+  var s = String(v).trim(), m, y, mo, d;
+  if ((m = s.match(/^(\d{4})[-\/.](\d{1,2})[-\/.](\d{1,2})/))) { y = +m[1]; mo = +m[2]; d = +m[3]; }
+  else if ((m = s.match(/^(\d{1,2})[-\/.](\d{1,2})[-\/.](\d{4})$/))) { d = +m[1]; mo = +m[2]; y = +m[3]; }
+  else if ((m = s.match(/^(\d{1,2})[\s-]+([A-Za-z]+)\.?[\s-]+(\d{4})$/))) { d = +m[1]; mo = BULAN_ID[m[2].toUpperCase()]; y = +m[3]; }
+  else if ((m = s.match(/^(\d{5})(\.\d+)?$/))) { // nomor seri Excel
+    var dt = new Date(Date.UTC(1899, 11, 30) + Number(m[1]) * 86400000);
+    y = dt.getUTCFullYear(); mo = dt.getUTCMonth() + 1; d = dt.getUTCDate();
+  } else return '';
+  var iso = y + '-' + pad2_(mo) + '-' + pad2_(d);
+  return parseIso_(iso) ? iso : '';
+}
+
+/* =========================================================================
+ * SESI & KEAMANAN
+ * ========================================================================= */
+function startSession_(u) {
+  var token = randomToken_() + randomToken_();
+  var s = { u: u.username, n: u.nama, r: u.role, mc: isTrue_(u.must_change), ts: Date.now() };
+  putSession_(token, s);
+  updateUserFields_(u.username, { last_login: new Date() });
+  audit_(u.username, 'LOGIN', u.role);
+  return { token: token, user: { username: u.username, nama: u.nama, role: u.role }, mustChange: s.mc };
+}
+
+function putSession_(token, s) {
+  var minutes = Number(getConfig_().SESSION_MINUTES || 30);
+  CacheService.getScriptCache().put('sess_' + token, JSON.stringify(s), Math.min(21600, minutes * 60));
+}
+
+function readSession_(token) {
+  if (!token || typeof token !== 'string' || token.length < 40) return null;
+  var raw = CacheService.getScriptCache().get('sess_' + token);
+  return raw ? JSON.parse(raw) : null;
+}
+
+function killSessionsOf_(username) {
+  // Sesi tersimpan per token; tandai pengguna agar sesi lamanya ditolak.
+  CacheService.getScriptCache().put('revoked_' + username, String(Date.now()), 21600);
+}
+
+/** Pembungkus API: cek sesi, peran, perpanjang sesi, tangani error tanpa membocorkan detail. */
+function guard_(token, roles, fn, allowMustChange) {
+  return safe_(function () {
+    var s = readSession_(token);
+    if (!s) throw authErr_();
+    var revoked = CacheService.getScriptCache().get('revoked_' + s.u);
+    if (revoked) {
+      var u0 = findUser_(s.u);
+      if (!u0 || !isTrue_(u0.active) || !s.ts || s.ts < Number(revoked)) { CacheService.getScriptCache().remove('sess_' + token); throw authErr_(); }
+    }
+    if (roles.indexOf(s.r) < 0) throw userErr_('Anda tidak memiliki akses ke fitur ini.');
+    if (s.mc && !allowMustChange) throw userErr_('Silakan ganti password terlebih dahulu.');
+    s.ts = s.ts || Date.now();
+    putSession_(token, s); // sliding expiry
+    return fn(s);
+  });
+}
+
+function safe_(fn) {
+  try {
+    return { ok: true, data: fn() };
+  } catch (e) {
+    if (e && e.userMessage) return { ok: false, error: e.userMessage, auth: !!e.auth };
+    console.error(e && e.stack ? e.stack : e);
+    return { ok: false, error: 'Terjadi kesalahan pada server. Silakan coba lagi.' };
+  }
+}
+function userErr_(m) { var e = new Error(m); e.userMessage = m; return e; }
+function authErr_() { var e = userErr_('Sesi berakhir. Silakan masuk kembali.'); e.auth = true; return e; }
+
+function hashPw_(pw, salt) {
+  var pepper = PropertiesService.getScriptProperties().getProperty('PEPPER') || '';
+  var h = salt + ':' + pw;
+  for (var i = 0; i < HASH_ITER; i++) h = toHex_(Utilities.computeHmacSha256Signature(h + salt, pepper));
+  return h;
+}
+
+function validatePw_(pw, username) {
+  pw = String(pw || '');
+  if (pw.length < 10) throw userErr_('Password minimal 10 karakter.');
+  if (!/[A-Za-z]/.test(pw) || !/[0-9]/.test(pw)) throw userErr_('Password harus mengandung huruf dan angka.');
+  if (pw.toLowerCase().indexOf(username) >= 0) throw userErr_('Password tidak boleh memuat username.');
+}
+
+function constEq_(a, b) {
+  a = String(a || ''); b = String(b || '');
+  if (a.length !== b.length) return false;
+  var r = 0;
+  for (var i = 0; i < a.length; i++) r |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return r === 0;
+}
+
+function randomToken_() { return Utilities.getUuid().replace(/-/g, '') + Utilities.getUuid().replace(/-/g, '').slice(0, 8); }
+function toHex_(bytes) { return bytes.map(function (b) { return ('0' + (b & 0xff).toString(16)).slice(-2); }).join(''); }
+function maskNip_(nip) { return nip && nip.length > 8 ? nip.slice(0, 4) + '•'.repeat(nip.length - 8) + nip.slice(-4) : (nip ? '••••' : ''); }
+function maskEmail_(e) { var p = e.split('@'); return p[0].slice(0, 2) + '•••@' + p[1]; }
+
+/* =========================================================================
+ * PENYIMPANAN
+ * ========================================================================= */
+function db_() {
+  var id = PropertiesService.getScriptProperties().getProperty('SPREADSHEET_ID');
+  if (!id) throw userErr_('Aplikasi belum di-setup. Admin perlu menjalankan fungsi setup().');
+  return SpreadsheetApp.openById(id);
+}
+
+function ensureSheet_(ss, name, headers) {
+  var sh = ss.getSheetByName(name) || ss.insertSheet(name);
+  if (sh.getLastRow() === 0) { sh.getRange(1, 1, 1, headers.length).setValues([headers]).setFontWeight('bold'); sh.setFrozenRows(1); }
+  return sh;
+}
+
+function readRecords_() {
+  var sh = db_().getSheetByName(SH.DATA);
+  var v = sh.getDataRange().getValues();
+  var out = [];
+  for (var i = 1; i < v.length; i++) {
+    var o = {};
+    for (var j = 0; j < FIELDS.length; j++) o[FIELDS[j]] = String(v[i][j] == null ? '' : v[i][j]);
+    if (o.nama || o.nip) out.push(o);
+  }
+  return out;
+}
+
+function readImports_() {
+  var v = db_().getSheetByName(SH.IMPORTS).getDataRange().getValues();
+  var out = [];
+  for (var i = 1; i < v.length; i++) { var o = {}; IMPORT_HEADERS.forEach(function (h, j) { o[h] = v[i][j]; }); o.tgl = new Date(o.waktu); o.waktu = fmtDate_(o.tgl); out.push(o); }
+  return out;
+}
+
+function readConfigRaw_(sh) {
+  var v = sh.getDataRange().getValues(), o = {};
+  for (var i = 1; i < v.length; i++) if (v[i][0]) o[v[i][0]] = String(v[i][1]);
+  return o;
+}
+function getConfig_() {
+  var o = {};
+  Object.keys(DEFAULT_CONFIG).forEach(function (k) { o[k] = DEFAULT_CONFIG[k]; });
+  var raw = readConfigRaw_(db_().getSheetByName(SH.CONFIG));
+  Object.keys(raw).forEach(function (k) { o[k] = raw[k]; });
+  return o;
+}
+
+function getUsers_() {
+  var v = db_().getSheetByName(SH.USERS).getDataRange().getValues();
+  var out = [];
+  for (var i = 1; i < v.length; i++) { var o = {}; USER_HEADERS.forEach(function (h, j) { o[h] = v[i][j]; }); o.username = String(o.username); if (o.username) out.push(o); }
+  return out;
+}
+function findUser_(username) {
+  username = String(username || '').toLowerCase();
+  var list = getUsers_();
+  for (var i = 0; i < list.length; i++) if (list[i].username.toLowerCase() === username) return list[i];
+  return null;
+}
+function createUser_(u, pw, mustChange) {
+  var salt = randomToken_();
+  db_().getSheetByName(SH.USERS).appendRow([u.username, u.nama || '', u.email || '', u.role, salt, hashPw_(pw, salt), 'TRUE', mustChange ? 'TRUE' : 'FALSE', new Date(), '']);
+}
+function updateUserFields_(username, fields) {
+  var sh = db_().getSheetByName(SH.USERS);
+  var v = sh.getDataRange().getValues();
+  for (var i = 1; i < v.length; i++) {
+    if (String(v[i][0]).toLowerCase() === username.toLowerCase()) {
+      Object.keys(fields).forEach(function (k) { var c = USER_HEADERS.indexOf(k); if (c >= 0) sh.getRange(i + 1, c + 1).setValue(fields[k]); });
+      return;
+    }
+  }
+}
+
+function audit_(username, aksi, ket) {
+  try { db_().getSheetByName(SH.AUDIT).appendRow([new Date(), username, aksi, String(ket || '').slice(0, 200)]); } catch (e) { console.error(e); }
+}
+
+/* =========================================================================
+ * UTILITAS
+ * ========================================================================= */
+function countBy_(arr, key) { var o = {}; arr.forEach(function (r) { var k = r[key] || UNKNOWN; o[k] = (o[k] || 0) + 1; }); return o; }
+function ordered_(counts, order) {
+  var out = [];
+  order.forEach(function (k) { if (counts[k]) out.push({ label: k, value: counts[k] }); });
+  Object.keys(counts).forEach(function (k) { if (order.indexOf(k) < 0) out.push({ label: k, value: counts[k] }); });
+  return out;
+}
+function sortedDesc_(counts) { return Object.keys(counts).map(function (k) { return { label: k, value: counts[k] }; }).sort(function (a, b) { return b.value - a.value; }); }
+function isTrue_(v) { return v === true || String(v).toUpperCase() === 'TRUE'; }
+function pad2_(n) { return ('0' + n).slice(-2); }
+function parseIso_(s) {
+  var m = String(s || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return null;
+  var d = new Date(+m[1], +m[2] - 1, +m[3]);
+  if (d.getFullYear() !== +m[1] || d.getMonth() !== +m[2] - 1 || d.getDate() !== +m[3]) return null;
+  if (+m[1] < 1900 || +m[1] > 2100) return null;
+  return d;
+}
+function diffYM_(a, b) {
+  var y = b.getFullYear() - a.getFullYear(), m = b.getMonth() - a.getMonth();
+  if (b.getDate() < a.getDate()) m--;
+  if (m < 0) { y--; m += 12; }
+  return { y: y, m: m };
+}
+function addMonths_(d, n) { return new Date(d.getFullYear(), d.getMonth() + n, d.getDate()); }
+var BLN = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+function fmtDate_(d) { return d && !isNaN(d) ? d.getDate() + ' ' + BLN[d.getMonth()] + ' ' + d.getFullYear() : ''; }
+function fmtMonth_(d) { return d ? BLN[d.getMonth()] + ' ' + d.getFullYear() : ''; }
+function fmtDateTime_(d) { d = new Date(d); return isNaN(d) ? '' : fmtDate_(d) + ' ' + pad2_(d.getHours()) + ':' + pad2_(d.getMinutes()); }

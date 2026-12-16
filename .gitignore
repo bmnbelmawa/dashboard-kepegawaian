@@ -1,0 +1,7 @@
+# Jangan pernah commit data pegawai
+*.xlsx
+*.xls
+*.csv
+*.json
+!package.json
+.DS_Store
