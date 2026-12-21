@@ -53,5 +53,8 @@ Browser (GitHub Pages: index.html, app.js)  ──POST {fn,args}──▶  Apps 
 
 **Wajib dijaga pemilik:** jangan bagikan Spreadsheet database maupun proyek Apps Script ke siapa pun, aktifkan verifikasi 2 langkah di akun Google pemilik, dan nonaktifkan akun aplikasi pegawai yang pindah atau berhenti.
 
+## Cetak laporan
+Tombol **PDF** dan **Word** di dashboard menyusun laporan sesuai filter aktif: ringkasan, grafik, dan tabel angka. Peran ADMIN dan PENGELOLA bisa menambahkan daftar nama pensiun dan proyeksi KP. Laporan dibuat di browser, tidak disimpan di server, diberi tanda **RAHASIA**, dan setiap cetak tercatat di log audit (`CETAK_LAPORAN`).
+
 ## Format impor
 Kolom Daftar Nominatif terdeteksi otomatis, baik format Daftar Nominatif lama maupun format "Data Pegawai Kemendiktisaintek" (nama_pegawai, nip, nama_golongan, nama_jabatan, jenis_jabatan, kelas_jabatan, nama_unor, nama_satker, eselon_1, tgl_lahir, jenis_kelamin, pendidikan, gelar). Format **Database Pegawai Dit. Belmawa** (54 kolom) juga didukung: kolom TMT dibaca sebagai TMT golongan, ESELON dipakai untuk jenjang struktural, dan BUP dari file diutamakan. Kolom data pribadi (NIK, email, email dinas, nomor HP, nomor darurat, tempat lahir, agama, NPWP, rekening, alamat) selalu diblokir dan tidak pernah dikirim ke server. Tanggal lahir, TMT CPNS, dan jenis kelamin diturunkan dari NIP 18 digit. Tambahkan kolom **Pendidikan Terakhir** dan **TMT Golongan** saat ekspor untuk mengaktifkan grafik pendidikan dan proyeksi kenaikan pangkat.

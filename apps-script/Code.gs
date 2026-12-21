@@ -88,7 +88,8 @@ var API_FUNCS = {
   apiGetAudit: function (a) { return apiGetAudit(a[0]); },
   apiGetImports: function (a) { return apiGetImports(a[0]); },
   apiGetConfig: function (a) { return apiGetConfig(a[0]); },
-  apiSaveConfig: function (a) { return apiSaveConfig(a[0], a[1]); }
+  apiSaveConfig: function (a) { return apiSaveConfig(a[0], a[1]); },
+  apiLogReport: function (a) { return apiLogReport(a[0], a[1], a[2]); }
 };
 
 function doPost(e) {
@@ -355,6 +356,16 @@ function apiImport(token, rows, fileName) {
       c.PNS || 0, c.CPNS || 0, c.PPPK || 0, (c['Non-ASN'] || 0) + (c[UNKNOWN] || 0), g.L || 0, g.P || 0, warnings.slice(0, 5).join('; ')]);
     audit_(s.u, 'IMPOR_DATA', clean.length + ' baris dari ' + String(fileName || '-').slice(0, 80));
     return { imported: clean.length, warnings: warnings.slice(0, 50) };
+  });
+}
+
+/** Catat setiap cetak/unduh laporan di log audit (laporan dibuat di browser, bukan di server). */
+function apiLogReport(token, format, info) {
+  return guard_(token, ROLES, function (s) {
+    var fmt = format === 'docx' ? 'Word' : 'PDF';
+    var withNames = info && info.names && s.r !== 'PIMPINAN';
+    audit_(s.u, 'CETAK_LAPORAN', fmt + (withNames ? ' + daftar nama' : '') + (info && info.filter ? ' | filter: ' + String(info.filter).slice(0, 120) : ''));
+    return { allowNames: s.r !== 'PIMPINAN' };
   });
 }
 

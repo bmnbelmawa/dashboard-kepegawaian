@@ -91,6 +91,11 @@
           <select data-f="ruang"><option value="">Semua golongan</option></select>
           <select data-f="jk"><option value="">L &amp; P</option><option value="L">Laki-laki</option><option value="P">Perempuan</option></select>
           <button class="btn ghost sm" id="btnReset">Reset</button>
+          <div class="report-btns">
+            <span class="muted">Cetak laporan:</span>
+            <button class="btn primary sm" id="btnRepPdf" type="button" title="Cetak atau simpan sebagai PDF">PDF</button>
+            <button class="btn primary sm" id="btnRepDocx" type="button" title="Unduh dokumen Word (.docx)">Word</button>
+          </div>
         </div>
         <div class="asof" id="asOf"></div>
         <div id="dashEmpty" class="empty hidden"></div>
@@ -218,6 +223,7 @@
   <div class="modal hidden" id="modal"><div class="modal-card" id="modalCard"></div></div>
   <div class="loading hidden" id="loading"><div class="spinner"></div></div>
   <div class="toast hidden" id="toast"></div>
+  <div id="printArea" aria-hidden="true"></div>
 
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.js"
     integrity="sha384-dug+JxfBvklEQdJ4AYuBBAIScUz0bVN73xpy273gcAwHjb3qI0fXmuYNaNfdyYJG" crossorigin="anonymous"></script>

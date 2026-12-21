@@ -109,4 +109,39 @@ label { display: flex; flex-direction: column; gap: 6px; font-weight: 600; font-
   .filters select { max-width: none; flex: 1 1 45%; }
   .tb-user { display: none; }
 }
-@media print { .tabs, .filters, .topbar .btn, .toggle { display: none !important; } }
+.report-btns { margin-left: auto; display: flex; gap: 6px; align-items: center; font-size: 13px; }
+.check { flex-direction: row; align-items: center; gap: 8px; font-weight: 500; }
+.check input { width: 16px; height: 16px; }
+
+/* ===== LAPORAN CETAK ===== */
+#printArea { display: none; }
+@page { size: A4; margin: 14mm 14mm 16mm; }
+@media print {
+  body.printing > *:not(#printArea) { display: none !important; }
+  body.printing { background: #fff; }
+  body.printing #printArea { display: block; }
+}
+.rp { color: #111; font-size: 10.5pt; }
+.rp-head { border-bottom: 3px solid #0b2e59; padding-bottom: 8px; margin-bottom: 10px; display: flex; justify-content: space-between; gap: 12px; }
+.rp-title { font-size: 17pt; font-weight: 700; color: #0b2e59; }
+.rp-sub { font-size: 10pt; color: #333; }
+.rp-meta { font-size: 9pt; color: #444; text-align: right; }
+.rp-conf { display: inline-block; border: 1.5px solid #c62828; color: #c62828; font-weight: 700; font-size: 9pt; padding: 1px 8px; letter-spacing: .08em; margin-bottom: 4px; }
+.rp h2 { break-after: avoid; page-break-after: avoid; font-size: 12pt; color: #0b2e59; margin: 14px 0 6px; border-bottom: 1px solid #cfd8e3; padding-bottom: 3px; }
+.rp h3 { font-size: 10.5pt; margin: 0 0 2px; }
+.rp .rp-note { font-size: 8.5pt; color: #555; margin: 0 0 4px; }
+.rp-kpi { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.rp-kpi div { border: 1px solid #cfd8e3; border-radius: 6px; padding: 6px 8px; }
+.rp-kpi b { display: block; font-size: 14pt; }
+.rp-kpi span { font-size: 8.5pt; color: #444; }
+.rp-block { break-inside: avoid; page-break-inside: avoid; margin-bottom: 10px; }
+.rp-sec { display: grid; grid-template-columns: 62% 1fr; gap: 10px; align-items: start; }
+.rp-sec.full { grid-template-columns: 1fr; }
+.rp-sec img { width: 100%; max-height: 210px; object-fit: contain; border: 1px solid #e3e8ef; }
+.rp table { width: 100%; border-collapse: collapse; font-size: 8.5pt; }
+.rp th, .rp td { border: 1px solid #cfd8e3; padding: 3px 5px; text-align: left; vertical-align: top; }
+.rp th { background: #e9eef5; }
+.rp td.num, .rp th.num { text-align: right; }
+.rp thead { display: table-header-group; }
+.rp tr { break-inside: avoid; page-break-inside: avoid; }
+.rp-foot { margin-top: 14px; font-size: 8pt; color: #555; border-top: 1px solid #cfd8e3; padding-top: 4px; }

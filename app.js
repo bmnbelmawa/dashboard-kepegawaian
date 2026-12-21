@@ -128,7 +128,8 @@
   function endSession(reason) {
     S.token = null; S.user = null; S.meta = null; S.wb = null; S.parsed = null;
     destroyCharts();
-    ['kpis', 'charts', 'lists', 'quality', 'tblList', 'tblUsers', 'tblAudit', 'tblImports', 'tblMap'].forEach(function (id) { clear($(id)); });
+    ['kpis', 'charts', 'lists', 'quality', 'tblList', 'tblUsers', 'tblAudit', 'tblImports', 'tblMap', 'printArea'].forEach(function (id) { clear($(id)); });
+    S.lastDash = null; S.cards = [];
     show($('scrApp'), false); show($('scrLogin'), true); resetAuthForms();
     closeModal();
     if (reason) msg($('authMsg'), reason, '');
@@ -211,6 +212,7 @@
 
   function renderDashboard(d) {
     destroyCharts();
+    S.lastDash = d;
     var empty = $('dashEmpty'), body = $('dashBody');
     var lastImp = S.meta && S.meta.lastImport;
     $('asOf').textContent = (d.asOf ? 'Dihitung per ' + d.asOf : '') + (lastImp ? ' · Data impor terakhir ' + lastImp.waktu + ' (' + fmt(lastImp.jumlah) + ' baris)' : '');
@@ -267,6 +269,7 @@
     }
     if (opts.height) box.style.height = opts.height + 'px';
     $('charts').appendChild(c);
+    (S.cards = S.cards || []).push({ title: title, sub: sub, items: items, cols: opts.tableCols || [['Kategori', 'label'], ['Jumlah', 'value']], na: opts.na, box: box, wide: !!opts.wide });
     return box;
   }
 
@@ -299,6 +302,7 @@
 
   function renderCharts(d) {
     clear($('charts'));
+    S.cards = [];
     var c = d.charts, av = d.available;
     var gol = c.golongan.filter(function (x) { return x.label !== 'Tidak diketahui'; });
     bar(card('Sebaran golongan', 'PNS/CPNS (I/a–IV/e) dan PPPK', c.golongan, { wide: gol.length > 12 }), c.golongan, { aria: 'Sebaran golongan' });
@@ -373,6 +377,198 @@
   function renderQuality(d) {
     var q = d.quality, parts = Object.keys(q).filter(function (k) { return q[k] && q[k] < d.n; }).map(function (k) { return fmt(q[k]) + ' tanpa ' + k; });
     $('quality').textContent = parts.length ? 'Kelengkapan data (dalam filter ini): ' + parts.join(' · ') + '.' : '';
+  }
+
+  /* ================= CETAK LAPORAN (PDF / WORD) =================
+   * Laporan disusun di browser dari data yang sudah tampil di dashboard.
+   * Tidak ada file laporan yang disimpan di server; setiap cetak dicatat di log audit. */
+  var DOCX_URL = 'https://cdn.jsdelivr.net/npm/docx@8.5.0/build/index.umd.js';
+  var DOCX_SRI = 'sha384-4xaIisuLEy2lo2HkB2C4rEf7v8jbTb2kuogX6TkuEt9feTWKBSFSOzsqNNbV+sKh';
+
+  $('btnRepPdf').addEventListener('click', function () { reportDialog('pdf'); });
+  $('btnRepDocx').addEventListener('click', function () { reportDialog('docx'); });
+
+  function reportDialog(format) {
+    var d = S.lastDash;
+    if (!d || !d.n || d.suppressed) return toast('Tidak ada data dashboard untuk dicetak.');
+    var canNames = S.user.role !== 'PIMPINAN' && d.lists;
+    var cbCharts = h('input', { type: 'checkbox', checked: true });
+    var cbNames = h('input', { type: 'checkbox' });
+    openModal([h('h3', { text: 'Cetak laporan — ' + (format === 'pdf' ? 'PDF' : 'Word (.docx)') }),
+      h('p', { class: 'hint', text: 'Laporan mengikuti filter yang sedang aktif: ' + filterText() + '.' }),
+      h('label', { class: 'check' }, cbCharts, 'Sertakan grafik'),
+      canNames ? h('label', { class: 'check' }, cbNames, 'Sertakan daftar nama (pensiun & proyeksi KP)') : null,
+      canNames ? h('p', { class: 'hint', text: 'Daftar nama bersifat rahasia. Sertakan hanya bila diperlukan; NIP mengikuti aturan penyamaran peran Anda.' }) : null,
+      format === 'pdf' ? h('p', { class: 'hint', text: 'Jendela cetak akan terbuka. Pilih printer, atau "Simpan sebagai PDF" untuk menyimpan file.' }) : null,
+      h('div', { class: 'row end' }, h('button', { class: 'btn ghost', text: 'Batal', onclick: closeModal }),
+        h('button', { class: 'btn primary', text: format === 'pdf' ? 'Cetak / simpan PDF' : 'Unduh Word', onclick: function () {
+          var opt = { charts: cbCharts.checked, names: !!(canNames && cbNames.checked) };
+          closeModal(); makeReport(format, opt);
+        } }))]);
+  }
+
+  function filterText() {
+    var parts = [];
+    document.querySelectorAll('#filters select').forEach(function (sel) {
+      if (sel.value) parts.push(sel.options[sel.selectedIndex].text);
+    });
+    return parts.length ? parts.join(', ') : 'tanpa filter (seluruh pegawai)';
+  }
+
+  function chartImage(box) {
+    var ch = S.charts.filter(function (c) { return c.canvas && c.canvas.parentNode === box; })[0];
+    if (!ch) return null;
+    var src = ch.canvas, w = src.width, hgt = src.height;
+    var cv = document.createElement('canvas'); cv.width = w; cv.height = hgt;
+    var ctx = cv.getContext('2d'); ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, w, hgt); ctx.drawImage(src, 0, 0);
+    return { url: cv.toDataURL('image/png'), w: w, h: hgt };
+  }
+
+  function pad(n) { return ('0' + n).slice(-2); }
+  function nowText() { var d = new Date(); return d.getDate() + '/' + pad(d.getMonth() + 1) + '/' + d.getFullYear() + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes()); }
+
+  function buildModel(opt) {
+    var d = S.lastDash, k = d.kpi;
+    var m = {
+      title: 'Laporan Kepegawaian', satker: (S.meta && S.meta.satker) || '', asOf: d.asOf, filter: filterText(),
+      by: (S.user.nama || S.user.username) + ' (' + S.user.role + ')', at: nowText(),
+      kpis: [
+        ['Jumlah pegawai', fmt(k.total), ['PNS ' + fmt(k.pns - k.cpns), k.cpns ? 'CPNS ' + fmt(k.cpns) : '', 'PPPK ' + fmt(k.pppk), k.nonAsn ? 'Non-ASN ' + fmt(k.nonAsn) : ''].filter(Boolean).join(' · ')],
+        ['Laki-laki / Perempuan', fmt(k.laki) + ' / ' + fmt(k.perempuan), k.total ? Math.round(k.laki / k.total * 100) + '% / ' + Math.round(k.perempuan / k.total * 100) + '%' : ''],
+        ['Rata-rata usia', k.rataUsia == null ? '—' : fmt(k.rataUsia, 1) + ' th', ''],
+        ['Rata-rata masa kerja', k.rataMasaKerja == null ? '—' : fmt(k.rataMasaKerja, 1) + ' th', 'sejak TMT CPNS'],
+        ['Pensiun ≤ 12 bulan', fmt(k.pensiun12), k.lewatBup ? fmt(k.lewatBup) + ' sudah melewati BUP' : ''],
+        ['Proyeksi KP ' + k.periodeKp, d.available.tmt_gol ? fmt(k.kpBerikut) : '—', d.available.tmt_gol ? 'indikatif' : 'data TMT golongan tidak ada']
+      ],
+      sections: [], lists: [], quality: $('quality').textContent
+    };
+    (S.cards || []).forEach(function (c) {
+      if (c.na) { m.sections.push({ title: c.title, sub: c.sub, na: c.na }); return; }
+      var cols = c.cols.map(function (x, i) { return { label: x[0], key: x[1], num: i > 0 }; });
+      var rows = (c.items || []).map(function (it) { return cols.map(function (cc) { return cc.num ? fmt(it[cc.key]) : String(it[cc.key]); }); });
+      m.sections.push({ title: c.title, sub: c.sub, img: opt.charts ? chartImage(c.box) : null, cols: cols, rows: rows, wide: c.wide });
+    });
+    if (opt.names && d.lists) {
+      var L = d.lists;
+      if (d.available.tgl_lahir) m.lists.push({ title: 'Pegawai yang pensiun dalam 24 bulan (' + L.pensiun.length + ')', note: 'TMT pensiun = tanggal 1 bulan berikutnya setelah mencapai BUP. Indikatif; verifikasi dengan SK.',
+        cols: [['TMT Pensiun', 'tmt'], ['Nama', 'nama'], ['NIP', 'nip'], ['Gol.', 'golongan'], ['Jabatan', 'jabatan'], ['Unit', 'unit_kerja'], ['BUP', 'bup']], rows: L.pensiun });
+      if (d.available.tmt_gol) m.lists.push({ title: 'Proyeksi kenaikan pangkat reguler periode ' + k.periodeKp + ' (' + L.kp.length + ')', note: 'Masa dalam golongan ≥ 4 tahun. Belum memperhitungkan ijazah, SKP, atau batas golongan jabatan.',
+        cols: [['Nama', 'nama'], ['NIP', 'nip'], ['Gol.', 'golongan'], ['Naik ke', 'naikKe'], ['TMT Gol.', 'tmt_gol'], ['Jabatan', 'jabatan'], ['Unit', 'unit_kerja']], rows: L.kp });
+    }
+    return m;
+  }
+
+  function makeReport(format, opt) {
+    loading(true);
+    withToken('apiLogReport', format, { names: opt.names, filter: filterText() }).then(function (r) {
+      if (!r.allowNames) opt.names = false;
+      var m = buildModel(opt);
+      return format === 'pdf' ? printReport(m) : wordReport(m);
+    }).catch(function (err) { toast(err.message); }).finally(function () { loading(false); });
+  }
+
+  /* ---------- PDF lewat dialog cetak browser ---------- */
+  function printReport(m) {
+    var area = clear($('printArea'));
+    var tbl = function (cols, rows, keyed) {
+      return h('table', {}, h('thead', {}, h('tr', {}, cols.map(function (c) { return h('th', { class: c.num ? 'num' : '', text: c.label || c[0] }); }))),
+        h('tbody', {}, rows.length ? rows.map(function (r) {
+          return h('tr', {}, cols.map(function (c, i) { return h('td', { class: c.num ? 'num' : '', text: keyed ? (r[c[1]] == null ? '' : r[c[1]]) : r[i] }); }));
+        }) : h('tr', {}, h('td', { colspan: cols.length, text: 'Tidak ada data.' }))));
+    };
+    append(area, h('div', { class: 'rp' },
+      h('div', { class: 'rp-head' },
+        h('div', {}, h('div', { class: 'rp-title', text: m.title }), h('div', { class: 'rp-sub', text: m.satker }), h('div', { class: 'rp-sub', text: 'Data per ' + m.asOf + ' · Filter: ' + m.filter })),
+        h('div', { class: 'rp-meta' }, h('div', { class: 'rp-conf', text: 'RAHASIA' }), h('div', { text: 'Dicetak oleh ' + m.by }), h('div', { text: m.at }))),
+      h('h2', { text: 'Ringkasan' }),
+      h('div', { class: 'rp-kpi' }, m.kpis.map(function (k) { return h('div', {}, h('span', { text: k[0] }), h('b', { text: k[1] }), h('span', { text: k[2] })); })),
+      h('h2', { text: 'Rincian' }),
+      m.sections.map(function (s) {
+        if (s.na) return h('div', { class: 'rp-sec full' }, h('div', {}, h('h3', { text: s.title }), h('p', { class: 'rp-note', text: s.na })));
+        return h('div', { class: 'rp-block' }, h('h3', { text: s.title }), s.sub ? h('p', { class: 'rp-note', text: s.sub }) : null,
+          h('div', { class: 'rp-sec' + (s.img && !s.wide ? '' : ' full') }, s.img ? h('img', { src: s.img.url, alt: s.title }) : null, tbl(s.cols, s.rows)));
+      }),
+      m.lists.map(function (l) { return h('div', {}, h('h2', { text: l.title }), h('p', { class: 'rp-note', text: l.note }), tbl(l.cols, l.rows, true)); }),
+      m.quality ? h('p', { class: 'rp-note', text: m.quality }) : null,
+      h('div', { class: 'rp-foot', text: 'RAHASIA — Dokumen ini memuat data kepegawaian. Jangan disebarluaskan. Dicetak dari Dashboard Kepegawaian oleh ' + m.by + ', ' + m.at + '.' })));
+    document.body.classList.add('printing');
+    var done = function () { document.body.classList.remove('printing'); clear($('printArea')); window.removeEventListener('afterprint', done); };
+    window.addEventListener('afterprint', done);
+    setTimeout(function () { window.print(); }, 150);
+  }
+
+  /* ---------- Word (.docx) ---------- */
+  function ensureDocx() {
+    if (window.docx) return Promise.resolve();
+    return new Promise(function (res, rej) {
+      var s = document.createElement('script'); s.src = DOCX_URL; s.integrity = DOCX_SRI; s.crossOrigin = 'anonymous';
+      s.onload = res; s.onerror = function () { rej(new Error('Pustaka Word gagal dimuat. Periksa koneksi internet.')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  function wordReport(m) {
+    return ensureDocx().then(function () {
+      var D = window.docx;
+      var FONT = 'Arial';
+      var run = function (t, o) { o = o || {}; return new D.TextRun({ text: String(t == null ? '' : t), bold: o.bold, size: o.size || 20, color: o.color, font: FONT, italics: o.italics }); };
+      var para = function (t, o) { o = o || {}; return new D.Paragraph({ children: [run(t, o)], spacing: { after: o.after == null ? 80 : o.after, before: o.before || 0 }, alignment: o.align, keepNext: !!o.keepNext }); };
+      var head = function (t) { return new D.Paragraph({ keepNext: true, children: [run(t, { bold: true, size: 24, color: '0B2E59' })], spacing: { before: 240, after: 100 },
+        border: { bottom: { color: 'CFD8E3', size: 6, style: D.BorderStyle.SINGLE, space: 2 } } }); };
+      var cell = function (t, o) { o = o || {}; return new D.TableCell({ children: [new D.Paragraph({ children: [run(t, { bold: o.bold, size: 17 })], alignment: o.right ? D.AlignmentType.RIGHT : D.AlignmentType.LEFT })],
+        shading: o.fill ? { fill: o.fill, type: D.ShadingType.CLEAR, color: 'auto' } : undefined, margins: { top: 40, bottom: 40, left: 80, right: 80 } }); };
+      var table = function (cols, rows, keyed) {
+        var hdr = new D.TableRow({ tableHeader: true, children: cols.map(function (c) { return cell(c.label || c[0], { bold: true, fill: 'E9EEF5', right: c.num }); }) });
+        var body = rows.length ? rows.map(function (r) { return new D.TableRow({ cantSplit: true, children: cols.map(function (c, i) { return cell(keyed ? r[c[1]] : r[i], { right: c.num }); }) }); })
+          : [new D.TableRow({ children: [new D.TableCell({ columnSpan: cols.length, children: [para('Tidak ada data.')] })] })];
+        return new D.Table({ width: { size: 100, type: D.WidthType.PERCENTAGE }, rows: [hdr].concat(body) });
+      };
+      var dataUrlBytes = function (u) { var b = atob(u.split(',')[1]); var a = new Uint8Array(b.length); for (var i = 0; i < b.length; i++) a[i] = b.charCodeAt(i); return a; };
+
+      var kids = [
+        new D.Paragraph({ children: [run('RAHASIA', { bold: true, color: 'C62828', size: 18 })], alignment: D.AlignmentType.RIGHT }),
+        para(m.title, { bold: true, size: 34, color: '0B2E59', after: 40 }),
+        para(m.satker, { size: 21, after: 40 }),
+        para('Data per ' + m.asOf + '  ·  Filter: ' + m.filter, { size: 18, color: '444444', after: 40 }),
+        para('Dicetak oleh ' + m.by + ', ' + m.at, { size: 18, color: '444444' }),
+        head('Ringkasan'),
+        table([{ label: 'Indikator' }, { label: 'Nilai', num: true }, { label: 'Keterangan' }], m.kpis.map(function (k) { return [k[0], k[1], k[2]]; })),
+        head('Rincian')
+      ];
+      m.sections.forEach(function (s) {
+        kids.push(para(s.title, { bold: true, size: 21, before: 160, after: 40, keepNext: true }));
+        if (s.sub) kids.push(para(s.sub, { size: 17, color: '555555', italics: true, keepNext: true }));
+        if (s.na) { kids.push(para(s.na, { size: 18, color: '555555' })); return; }
+        if (s.img) {
+          var w = 480, hh = Math.round(s.img.h / s.img.w * w);
+          if (hh > 260) { w = Math.round(w * 260 / hh); hh = 260; }
+          kids.push(new D.Paragraph({ keepNext: true, children: [new D.ImageRun({ data: dataUrlBytes(s.img.url), transformation: { width: w, height: hh } })], alignment: D.AlignmentType.CENTER, spacing: { after: 60 } }));
+        }
+        kids.push(table(s.cols, s.rows));
+      });
+      m.lists.forEach(function (l) { kids.push(head(l.title)); kids.push(para(l.note, { size: 17, color: '555555', italics: true })); kids.push(table(l.cols, l.rows, true)); });
+      if (m.quality) kids.push(para(m.quality, { size: 17, color: '555555', before: 160 }));
+
+      var doc = new D.Document({
+        creator: 'Dashboard Kepegawaian', title: m.title, description: 'Laporan kepegawaian (RAHASIA)',
+        sections: [{
+          properties: { page: { size: { width: 11906, height: 16838 }, margin: { top: 1000, bottom: 1000, left: 1000, right: 1000 } } },
+          footers: { default: new D.Footer({ children: [new D.Paragraph({ alignment: D.AlignmentType.CENTER, children: [
+            run('RAHASIA — jangan disebarluaskan · ' + m.satker + ' · Halaman ', { size: 15, color: '666666' }),
+            new D.TextRun({ children: [D.PageNumber.CURRENT], size: 15, color: '666666', font: FONT }),
+            run(' dari ', { size: 15, color: '666666' }),
+            new D.TextRun({ children: [D.PageNumber.TOTAL_PAGES], size: 15, color: '666666', font: FONT })] })] }) },
+          children: kids
+        }]
+      });
+      return D.Packer.toBlob(doc).then(function (blob) {
+        var dt = new Date(), name = 'Laporan_Kepegawaian_' + dt.getFullYear() + '-' + pad(dt.getMonth() + 1) + '-' + pad(dt.getDate()) + '.docx';
+        var a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name;
+        document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(function () { URL.revokeObjectURL(a.href); }, 4000);
+        toast('Laporan Word diunduh: ' + name);
+      });
+    });
   }
 
   /* ================= DAFTAR PEGAWAI ================= */
