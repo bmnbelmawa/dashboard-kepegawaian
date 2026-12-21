@@ -31,7 +31,7 @@ var SH = { DATA: 'DATA_PEGAWAI', USERS: 'USERS', AUDIT: 'AUDIT_LOG', CONFIG: 'CO
 /** Kolom data yang disimpan — HANYA ini. Kolom lain dari Excel dibuang. */
 var FIELDS = ['nip', 'nama', 'jk', 'tgl_lahir', 'status', 'kedudukan', 'golongan', 'tmt_gol', 'jabatan',
   'jenis_jabatan', 'jenjang', 'tmt_jabatan', 'pendidikan', 'jurusan', 'tmt_cpns', 'unit_kerja', 'unor_induk', 'kelas_jabatan',
-  'satker', 'eselon1'];
+  'satker', 'eselon1', 'eselon', 'bup'];
 var DATA_COLS = 'A:' + String.fromCharCode(64 + FIELDS.length);
 
 var USER_HEADERS = ['username', 'nama', 'email', 'role', 'salt', 'hash', 'active', 'must_change', 'created', 'last_login'];
@@ -588,6 +588,7 @@ function derive_(r, now, cfg) {
 }
 
 function bupFor_(r, cfg) {
+  if (Number(r.bup) >= 50 && Number(r.bup) <= 70) return Number(r.bup); // BUP dari file sumber diutamakan
   var base = Number((cfg && cfg.BUP_DEFAULT) || 58);
   if (r.jenis_jabatan === 'JPT') return Math.max(base, 60);
   if (r.jenis_jabatan === 'Fungsional') {
@@ -685,7 +686,11 @@ function normalizeRecord_(raw) {
   }
   r.golongan = normGol_(g('golongan'), r.status);
   r.jabatan = g('jabatan');
-  var jj = classifyJabatan_(g('jenis_jabatan'), r.jabatan);
+  r.eselon = g('eselon');
+  var es = r.eselon.toUpperCase().match(/^(?:ESELON\s*)?(IV|III|II|I)\b/);
+  var jj = classifyJabatan_(g('jenis_jabatan') + (es ? ' ESELON ' + es[1] : ''), r.jabatan);
+  var bup = Number(String(g('bup')).replace(/[^0-9]/g, '').slice(0, 2));
+  r.bup = bup >= 50 && bup <= 70 ? String(bup) : '';
   r.jenis_jabatan = jj;
   r.jenjang = normJenjang_(g('jenjang') + ' ' + r.jabatan);
   r.pendidikan = normPend_(g('pendidikan'));

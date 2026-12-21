@@ -396,12 +396,13 @@
     ['status', 'Jenis pegawai (PNS/PPPK)', ['jenispegawai', 'statuspegawai', 'statuskepegawaian', 'status', 'jenisasn']],
     ['kedudukan', 'Kedudukan PNS', ['kedudukanpns', 'kedudukan', 'kedudukanhukum']],
     ['golongan', 'Golongan', ['namagolongan', 'golongan', 'golonganruang', 'golru', 'gol', 'pangkatgolongan'], false, 'Golongan romawi saja (mis. IX) dianggap PPPK bila tidak ada kolom jenis pegawai'],
-    ['tmt_gol', 'TMT Golongan', ['tmtgolongan', 'tmtgol', 'tmtpangkat']],
+    ['tmt_gol', 'TMT Golongan', ['tmtgolongan', 'tmtgol', 'tmtpangkat', 'tmt'], false, 'Kolom "TMT" dibaca sebagai TMT golongan — periksa'],
     ['jabatan', 'Jabatan', ['jabatan', 'namajabatan']],
     ['jenis_jabatan', 'Jenis jabatan', ['jenisjabatan']],
     ['jenjang', 'Jenjang jabatan', ['jenjangjabatan', 'jenjang']],
-    ['tmt_jabatan', 'TMT Jabatan', ['tmtjabatan']],
-    ['kelas_jabatan', 'Kelas jabatan', ['kelasjabatan', 'kelas']],
+    ['eselon', 'Eselon', ['eselon', 'eselon14', 'eselonjabatan'], false, 'Untuk menentukan JPT / Administrator / Pengawas'],
+    ['tmt_jabatan', 'TMT Jabatan', ['tmtjabatan', 'tmttgllantik', 'tgllantik', 'tmtlantik']],
+    ['kelas_jabatan', 'Kelas jabatan', ['kelasjabatan', 'kelasjab', 'kelas']],
     ['unit_kerja', 'Unit organisasi', ['namaunor', 'unitorganisasi', 'unitkerja', 'unor', 'unit']],
     ['satker', 'Satker', ['namasatker', 'satker', 'satuankerja']],
     ['eselon1', 'Unit eselon I', ['eselon1', 'uniteselon1', 'eseloni']],
@@ -409,12 +410,14 @@
     ['jk', 'Jenis kelamin', ['jeniskelamin', 'jk', 'kelamin', 'gender']],
     ['tgl_lahir', 'Tanggal lahir', ['tgllahir', 'tanggallahir', 'tgllhr', 'tanggallhr']],
     ['tmt_cpns', 'TMT CPNS / pengangkatan', ['tmtcpns', 'tmtpengangkatan', 'tmtasn']],
+    ['bup', 'BUP (batas usia pensiun)', ['bup', 'batasusiapensiun'], false, 'Bila diisi, dipakai untuk proyeksi pensiun'],
     ['pendidikan', 'Pendidikan terakhir', ['pendidikanterakhir', 'tingkatpendidikan', 'jenjangpendidikan', 'pendidikan']],
     ['jurusan', 'Jurusan / prodi', ['jurusan', 'programstudi', 'prodi', 'namapendidikan']]
   ];
+  var EXACT_ONLY = { eselon1: 1, eselon: 1, bup: 1, tmt_gol: 0 };
   var SENSITIVE = { nip: 1, nama: 1, tgl_lahir: 1, jk: 1, gelar_depan: 1, gelar_belakang: 1 };
   /** Kolom yang TIDAK PERNAH boleh dikirim ke server, walau dipilih di pemetaan. */
-  var BLOCKED = /^(nik|noktp|ktp|email|surel|nomorhp|nohp|hp|telepon|notelp|telp|nomortelepon|alamat|tempatlahir|npwp|norekening|rekening|nokk|bpjs|agama|statusperkawinan)$/;
+  var BLOCKED = /^(nik|noktp|ktp|hp|telp|telepon|notelp|nokk|bpjs|statusperkawinan)$|^(email|surel|nomorhp|nohp|nomortelepon|nomorwa|nowa|nomordarurat|kontakdarurat|alamat|tempatlahir|npwp|norek|nomorrekening|rekening|agama)/;
   var DATE_FIELDS = { tgl_lahir: 1, tmt_cpns: 1, tmt_gol: 1, tmt_jabatan: 1 };
   var normH = function (s) { return String(s || '').toLowerCase().replace(/[^a-z0-9]/g, ''); };
 
@@ -485,7 +488,7 @@
       }
     });
     FIELD_DEF.forEach(function (f) { // pencocokan mengandung (sinonim panjang saja)
-      if (map[f[0]] != null) return;
+      if (map[f[0]] != null || EXACT_ONLY[f[0]]) return;
       f[2].filter(function (s) { return s.length >= 6; }).forEach(function (s) {
         if (map[f[0]] != null) return;
         for (var j = 0; j < nh.length; j++) if (!used[j] && nh[j].indexOf(s) >= 0) { map[f[0]] = j; used[j] = 1; return; }
