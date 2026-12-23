@@ -66,7 +66,6 @@
 
     <nav class="tabs" id="tabs">
       <button data-tab="dash" class="active">Dashboard</button>
-      <button data-tab="list" data-roles="ADMIN,PENGELOLA">Daftar Pegawai</button>
       <button data-tab="import" data-roles="ADMIN">Impor Data</button>
       <button data-tab="users" data-roles="ADMIN">Pengguna</button>
       <button data-tab="audit" data-roles="ADMIN">Log Audit</button>
@@ -84,8 +83,7 @@
           <select data-f="status"><option value="">Semua jenis pegawai</option></select>
           <select data-f="kedudukan"><option value="">Semua kedudukan</option></select>
           <select data-f="jenis_jabatan"><option value="">Semua jenis jabatan</option></select>
-          <select data-f="jab" class="hidden"><option value="">Semua nama jabatan (JF/pelaksana)</option></select>
-          <select data-f="jenjang" class="hidden"><option value="">Semua jenjang</option></select>
+          <select data-f="jab" class="hidden"><option value="">Semua jabatan</option></select>
           <select data-f="ruang"><option value="">Semua golongan</option></select>
           <select data-f="jk"><option value="">L &amp; P</option><option value="L">Laki-laki</option><option value="P">Perempuan</option></select>
           <button class="btn ghost sm" id="btnReset">Reset</button>
@@ -99,24 +97,21 @@
         <div id="dashEmpty" class="empty hidden"></div>
         <div id="dashBody">
           <div class="kpis" id="kpis"></div>
+          <div class="card hidden" id="empCard">
+            <div class="card-h">
+              <h3 id="empTitle">Daftar pegawai sesuai filter</h3>
+              <div class="row">
+                <input id="qList" placeholder="Cari nama / NIP / jabatan / unit" maxlength="60">
+                <button class="btn primary sm" id="btnSearch">Cari</button>
+              </div>
+            </div>
+            <p class="hint" id="listInfo"></p>
+            <div class="tbl-wrap"><table class="tbl" id="tblList"></table></div>
+            <div class="pager" id="pager"></div>
+          </div>
           <div class="grid" id="charts"></div>
           <div id="lists"></div>
           <div id="quality" class="quality"></div>
-        </div>
-      </div>
-
-      <!-- DAFTAR -->
-      <div class="tab hidden" id="tab-list">
-        <div class="card">
-          <div class="card-h">
-            <h3>Daftar Pegawai</h3>
-            <div class="row">
-              <input id="qList" placeholder="Cari nama / NIP / jabatan / unit" maxlength="60">
-              <button class="btn primary sm" id="btnSearch">Cari</button>
-            </div>
-          </div>
-          <p class="hint" id="listInfo">Filter pada tab Dashboard juga berlaku di sini.</p>
-          <div class="tbl-wrap"><table class="tbl" id="tblList"></table></div>
         </div>
       </div>
 

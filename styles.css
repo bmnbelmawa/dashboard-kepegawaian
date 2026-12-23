@@ -109,6 +109,8 @@ label { display: flex; flex-direction: column; gap: 6px; font-weight: 600; font-
   .filters select { max-width: none; flex: 1 1 45%; }
   .tb-user { display: none; }
 }
+.pager { display: flex; gap: 6px; align-items: center; justify-content: flex-end; margin-top: 10px; font-size: 13px; color: var(--ink-2); flex-wrap: wrap; }
+#empCard .tbl-wrap { max-height: 520px; }
 .report-btns { margin-left: auto; display: flex; gap: 6px; align-items: center; font-size: 13px; }
 .check { flex-direction: row; align-items: center; gap: 8px; font-weight: 500; }
 .check input { width: 16px; height: 16px; }

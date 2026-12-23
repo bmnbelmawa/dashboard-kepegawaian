@@ -631,8 +631,10 @@ function applyFilters_(recs, f) {
     if (f.kedudukan && r.kedudukan !== f.kedudukan) return false;
     if (f.eselon1 && r.eselon1 !== f.eselon1) return false;
     if (f.jab) {
+      // R::<rumpun> = semua jenjang satu jabatan fungsional; J::<nama lengkap> = satu jabatan spesifik
       var sp = String(f.jab).split('::');
-      if (r.jenis_jabatan !== sp[0] || jabNama_(r) !== sp[1]) return false;
+      if (sp[0] === 'R' && jabNama_(r) !== sp[1]) return false;
+      if (sp[0] === 'J' && jabFull_(r) !== sp[1]) return false;
     }
     if (f.jenjang && r.jenjang !== f.jenjang) return false;
     if (f.satker && r.satker !== f.satker) return false;
@@ -653,8 +655,7 @@ function buildOptions_(recs) {
     jenis_jabatan: JJ_ORDER.concat([UNKNOWN]).filter(function (s) { return uniq('jenis_jabatan').indexOf(s) >= 0; }),
     pendidikan: PEND_ORDER.concat([UNKNOWN]).filter(function (s) { return uniq('pendidikan').indexOf(s) >= 0; }),
     kedudukan: uniq('kedudukan').sort(),
-    jabFungsional: uniqJab_(recs, 'Fungsional'),
-    jabPelaksana: uniqJab_(recs, 'Pelaksana'),
+    jabTree: jabTree_(recs),
     jenjang: ['Ahli Utama', 'Ahli Madya', 'Ahli Muda', 'Ahli Pertama', 'Penyelia', 'Mahir', 'Terampil', 'Pemula'].filter(function (j) { return uniq('jenjang').indexOf(j) >= 0; }),
     eselon1: uniq('eselon1').sort(),
     satker: uniq('satker').sort(),
@@ -668,6 +669,32 @@ function jabNama_(r) {
   if (r.jenis_jabatan === 'Fungsional') s = s.replace(/\b(Ahli\s+(Utama|Madya|Muda|Pertama)|Penyelia|Mahir|Terampil|Pemula)\b/ig, '');
   s = s.replace(/[\s,\-–]+$/, '').replace(/\s+/g, ' ').trim();
   return s || UNKNOWN;
+}
+
+/** Nama jabatan lengkap (dengan jenjang) tanpa keterangan unit. */
+function jabFull_(r) {
+  return String(r.jabatan || '').replace(/\s+pada\s+.*$/i, '').replace(/\s+/g, ' ').trim() || UNKNOWN;
+}
+
+var JENJANG_ORDER = ['Ahli Pertama', 'Ahli Muda', 'Ahli Madya', 'Ahli Utama', 'Pemula', 'Terampil', 'Mahir', 'Penyelia'];
+/** Pohon pilihan jabatan: Fungsional dikelompokkan per rumpun → jenjang; Pelaksana daftar datar. */
+function jabTree_(recs) {
+  var F = {}, P = {};
+  recs.forEach(function (r) {
+    if (!r.jabatan) return;
+    if (r.jenis_jabatan === 'Fungsional') { var k = jabNama_(r); (F[k] = F[k] || {})[jabFull_(r)] = r.jenjang || ''; }
+    else if (r.jenis_jabatan === 'Pelaksana') P[jabFull_(r)] = 1;
+  });
+  return {
+    Fungsional: Object.keys(F).sort().map(function (k) {
+      var items = Object.keys(F[k]).sort(function (a, b) {
+        var ia = JENJANG_ORDER.indexOf(F[k][a]), ib = JENJANG_ORDER.indexOf(F[k][b]);
+        return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || a.localeCompare(b);
+      });
+      return { rumpun: k, items: items };
+    }),
+    Pelaksana: Object.keys(P).sort()
+  };
 }
 
 function uniqJab_(recs, jenis) {
