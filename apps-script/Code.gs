@@ -91,7 +91,9 @@ var API_FUNCS = {
   apiSaveConfig: function (a) { return apiSaveConfig(a[0], a[1]); },
   apiLogReport: function (a) { return apiLogReport(a[0], a[1], a[2]); },
   apiSetOtpPause: function (a) { return apiSetOtpPause(a[0], a[1]); },
-  apiGetPetaJabatan: function (a) { return apiGetPetaJabatan(a[0]); }
+  apiGetPetaJabatan: function (a) { return apiGetPetaJabatan(a[0], a[1]); },
+  apiSaveFormasi: function (a) { return apiSaveFormasi(a[0], a[1]); },
+  apiDeleteFormasi: function (a) { return apiDeleteFormasi(a[0], a[1]); }
 };
 
 function doPost(e) {
@@ -536,6 +538,93 @@ var PETA_UNITS = [
     ['Operator Layanan Operasional', 5, 0, 1], ['Pengelola Umum Operasional', 1, 1, 1]] }
 ];
 
+/* ---------- Pembaruan formasi (persetujuan instansi pembina / KemenPANRB) ---------- */
+var FORMASI_SHEET = 'FORMASI_UPDATE';
+var FORMASI_HEADERS = ['jabatan', 'kelas', 'kebutuhan', 'nomor_surat', 'tanggal_surat', 'instansi', 'keterangan', 'diubah_oleh', 'waktu'];
+var FORMASI_SEED = [
+  ['Analis Kebijakan Ahli Madya', 12, 3], ['Analis Kebijakan Ahli Muda', 10, 6], ['Analis Kebijakan Ahli Pertama', 8, 7]
+].map(function (r) {
+  return [r[0], r[1], r[2], 'B/5676/M.SM.01.00/2026', '17 November 2026', 'Kementerian PANRB',
+    'Persetujuan Kebutuhan JF di Lingkungan Kemdiktisaintek; sebaran JF Analis Kebijakan unit Direktorat Pembelajaran dan Kemahasiswaan', 'system', new Date()];
+});
+
+function formasiSheet_() {
+  var ss = db_(), sh = ss.getSheetByName(FORMASI_SHEET);
+  if (!sh) {
+    sh = ensureSheet_(ss, FORMASI_SHEET, FORMASI_HEADERS);
+    if (FORMASI_SEED.length) sh.getRange(2, 1, FORMASI_SEED.length, FORMASI_HEADERS.length).setValues(FORMASI_SEED);
+  }
+  return sh;
+}
+
+function getFormasiUpdates_() {
+  var v = formasiSheet_().getDataRange().getValues(), out = [];
+  for (var i = 1; i < v.length; i++) {
+    if (!v[i][0]) continue;
+    var o = {}; FORMASI_HEADERS.forEach(function (h, j) { o[h] = v[i][j]; });
+    o.kelas = Number(o.kelas) || 0; o.kebutuhan = Number(o.kebutuhan) || 0;
+    o.waktu = o.waktu ? fmtDateTime_(o.waktu) : '';
+    o.jabatan = String(o.jabatan); o.nomor_surat = String(o.nomor_surat || ''); o.tanggal_surat = String(o.tanggal_surat || '');
+    o.instansi = String(o.instansi || ''); o.keterangan = String(o.keterangan || ''); o.diubah_oleh = String(o.diubah_oleh || '');
+    out.push(o);
+  }
+  return out;
+}
+
+function apiSaveFormasi(token, d) {
+  return guard_(token, ['ADMIN'], function (s) {
+    var jab = intiJabatan_(String(d.jabatan || '')).slice(0, 120);
+    if (!jab) throw userErr_('Nama jabatan wajib diisi.');
+    var k = Number(d.kebutuhan), kelas = Number(d.kelas);
+    if (!(k >= 0 && k <= 999 && Math.floor(k) === k)) throw userErr_('Kebutuhan harus bilangan bulat 0–999.');
+    if (!(kelas >= 1 && kelas <= 17)) throw userErr_('Kelas jabatan 1–17.');
+    if (!String(d.nomor_surat || '').trim()) throw userErr_('Nomor surat dasar wajib diisi.');
+    var row = [jab, kelas, k, String(d.nomor_surat).slice(0, 80), String(d.tanggal_surat || '').slice(0, 40), String(d.instansi || '').slice(0, 80),
+      String(d.keterangan || '').slice(0, 200), s.u, new Date()];
+    var sh = formasiSheet_(), v = sh.getDataRange().getValues(), key = jabKey_(jab);
+    for (var i = 1; i < v.length; i++) if (jabKey_(v[i][0]) === key) {
+      sh.getRange(i + 1, 1, 1, row.length).setValues([row]);
+      audit_(s.u, 'UBAH_FORMASI', jab + ' → ' + k + ' (' + row[3] + ')');
+      return getFormasiUpdates_();
+    }
+    sh.appendRow(row);
+    audit_(s.u, 'TAMBAH_FORMASI', jab + ' → ' + k + ' (' + row[3] + ')');
+    return getFormasiUpdates_();
+  });
+}
+
+function apiDeleteFormasi(token, jabatan) {
+  return guard_(token, ['ADMIN'], function (s) {
+    var sh = formasiSheet_(), v = sh.getDataRange().getValues(), key = jabKey_(jabatan);
+    for (var i = v.length - 1; i >= 1; i--) if (jabKey_(v[i][0]) === key) {
+      sh.deleteRow(i + 1);
+      audit_(s.u, 'HAPUS_FORMASI', String(jabatan).slice(0, 120) + ' (kembali ke SK)');
+    }
+    return getFormasiUpdates_();
+  });
+}
+
+/** Kebutuhan per unit per jabatan, setelah pembaruan formasi diterapkan.
+ *  Selisih terhadap SK ditambahkan/dikurangkan mulai dari Kelompok Jabatan Fungsional. */
+function unitKebutuhan_(updates) {
+  var uk = {}, extra = [];
+  PETA_UNITS.forEach(function (u) { u.rows.forEach(function (row) { var k = jabKey_(row[0]); (uk[k] = uk[k] || {})[u.kode] = (uk[k][u.kode] || 0) + row[3]; }); });
+  (updates || []).forEach(function (up) {
+    var key = jabKey_(up.jabatan);
+    if (!uk[key]) { uk[key] = { JF: up.kebutuhan }; extra.push(up); return; }
+    var cur = 0; Object.keys(uk[key]).forEach(function (c) { cur += uk[key][c]; });
+    var delta = up.kebutuhan - cur;
+    var order = ['JF'].concat(Object.keys(uk[key]).filter(function (c) { return c !== 'JF'; }));
+    if (delta > 0) { var tgt = uk[key].JF != null ? 'JF' : order.filter(function (c) { return uk[key][c] != null; })[0]; uk[key][tgt] += delta; }
+    while (delta < 0) {
+      var c = order.filter(function (x) { return uk[key][x] > 0; })[0];
+      if (!c) break;
+      uk[key][c]--; delta++;
+    }
+  });
+  return { uk: uk, extra: extra };
+}
+
 /** Kunci pencocokan nama jabatan: abaikan huruf besar/kecil, tanda baca, "pada <unit>", dan SDM = Sumber Daya Manusia. */
 function jabKey_(s) {
   return String(s || '').toLowerCase().replace(/\s+pada\s+.*$/, '')
@@ -554,11 +643,13 @@ function unitHint_(r) {
 
 /** Susun data bagan per unit. Pegawai dengan petunjuk unit ditempatkan di unitnya; sisanya dialokasikan
  *  otomatis mengisi kebutuhan unit sesuai urutan SK, kelebihan ke unit dengan kebutuhan terbesar. */
-function buildBagan_(map) {
+function buildBagan_(map, UK) {
   var alokasi = 0, per = {}; // per[key][unitKode] = b
+  var ukOf = function (key, kode, def) { return UK && UK.uk[key] && UK.uk[key][kode] != null ? UK.uk[key][kode] : def; };
   Object.keys(map).forEach(function (key) {
     var m = map[key], units = [];
-    PETA_UNITS.forEach(function (u) { u.rows.forEach(function (row) { if (jabKey_(row[0]) === key) units.push({ kode: u.kode, k: row[3], b: 0 }); }); });
+    PETA_UNITS.forEach(function (u) { u.rows.forEach(function (row) { if (jabKey_(row[0]) === key) units.push({ kode: u.kode, k: ukOf(key, u.kode, row[3]), b: 0 }); }); });
+    if (!units.length) units.push({ kode: 'JF', k: m.k, b: 0 });
     var pending = [];
     m.pegawai.forEach(function (p) {
       var u = units.filter(function (x) { return x.kode === p._unit; })[0] || (units.length === 1 ? units[0] : null);
@@ -571,16 +662,27 @@ function buildBagan_(map) {
     per[key] = {}; units.forEach(function (u) { per[key][u.kode] = u.b; });
   });
   var out = PETA_UNITS.map(function (u) {
-    return { kode: u.kode, nama: u.nama, rows: u.rows.map(function (row) {
+    var rows = u.rows.map(function (row) {
       var key = jabKey_(row[0]);
-      return { nama: row[0], kelas: row[1], bSk: row[2], k: row[3], b: (per[key] && per[key][u.kode]) || 0, head: !!row[4], level: row[4] || '' };
-    }) };
+      return { nama: row[0], kelas: row[1], bSk: row[2], k: ukOf(key, u.kode, row[3]), kSk: row[3], b: (per[key] && per[key][u.kode]) || 0, head: !!row[4], level: row[4] || '',
+        upd: ukOf(key, u.kode, row[3]) !== row[3] };
+    });
+    if (u.kode === 'JF' && UK) UK.extra.forEach(function (up) {
+      var key = jabKey_(up.jabatan);
+      rows.push({ nama: up.jabatan, kelas: up.kelas, bSk: 0, k: up.kebutuhan, kSk: 0, b: (per[key] && per[key].JF) || 0, head: false, level: '', upd: true });
+    });
+    rows = rows.filter(function (r) { return r.head || r.k > 0 || r.b > 0; });
+    return { kode: u.kode, nama: u.nama, rows: rows };
   });
   return { units: out, alokasi: alokasi };
 }
 
-function apiGetPetaJabatan(token) {
+function apiGetPetaJabatan(token, basis) {
   return guard_(token, ROLES, function (s) {
+    var updatesAll = getFormasiUpdates_();
+    var useUpd = basis !== 'sk';
+    var updates = useUpd ? updatesAll : [];
+    var UK = unitKebutuhan_(updates);
     var cfg = getConfig_();
     var all = readRecords_();
     // Hanya pegawai Direktorat Belmawa bila data memuat beberapa satker
@@ -605,6 +707,22 @@ function apiGetPetaJabatan(token) {
       });
     });
 
+    // Terapkan pembaruan formasi
+    var updByKey = {};
+    updates.forEach(function (up) {
+      var key = jabKey_(up.jabatan); updByKey[key] = up;
+      if (!map[key]) {
+        map[key] = { nama: up.jabatan, kelas: up.kelas, jenis: JF_JENJANG_RE.test(up.jabatan) ? 'Fungsional' : 'Pelaksana', kelompok: JF_JENJANG_RE.test(up.jabatan) ? 'Fungsional' : 'Pelaksana',
+          k: 0, bSk: 0, units: [{ unit: 'Kelompok Jabatan Fungsional', k: 0, b: 0 }], pegawai: [], baru: true };
+        order.push(key);
+      }
+      var m = map[key];
+      m.kSk = m.k; m.k = up.kebutuhan;
+      m.update = { nomor: up.nomor_surat, tanggal: up.tanggal_surat, instansi: up.instansi };
+      var uk = UK.uk[key] || {};
+      m.units = m.units.map(function (u) { var kode = PETA_UNITS.filter(function (x) { return x.nama === u.unit; })[0].kode; return { unit: u.unit, k: uk[kode] || 0, b: u.b }; });
+    });
+
     var outside = [], alihDaya = 0;
     recs.forEach(function (r) {
       if (isAlihDaya_(r)) { alihDaya++; return; }
@@ -614,7 +732,7 @@ function apiGetPetaJabatan(token) {
       if (map[key]) map[key].pegawai.push(p); else if (r.jabatan) outside.push(p);
     });
 
-    var bagan = buildBagan_(map), alokasi = bagan.alokasi;
+    var bagan = buildBagan_(map, UK), alokasi = bagan.alokasi;
     outside.forEach(function (p) { delete p._unit; });
     var rows = order.map(function (k) {
       var m = map[k];
@@ -623,6 +741,7 @@ function apiGetPetaJabatan(token) {
       m.pegawai.sort(function (a, c) { return a.nama.localeCompare(c.nama); });
       m.pegawai.forEach(function (p) { delete p._unit; });
       return { nama: m.nama, kelas: m.kelas, jenis: m.jenis, kelompok: m.kelompok, k: m.k, b: b, selisih: b - m.k, bSk: m.bSk, units: m.units,
+        kSk: m.kSk, update: m.update, baru: !!m.baru,
         kelasBeda: kelasBeda, pegawai: showNames ? m.pegawai : undefined };
     }).sort(function (a, c) {
       var g = ['Struktural', 'Fungsional', 'Pelaksana'];
@@ -636,7 +755,7 @@ function apiGetPetaJabatan(token) {
     return {
       sk: PETA_SK, rows: rows, perKelas: Object.keys(kelas).map(function (k) { return kelas[k]; }).sort(function (a, b) { return b.kelas - a.kelas; }),
       outside: showNames ? outside.sort(function (a, b) { return a.nama.localeCompare(b.nama); }) : undefined, outsideCount: outside.length, alihDaya: alihDaya,
-      bagan: bagan.units, alokasi: alokasi,
+      bagan: bagan.units, alokasi: alokasi, basis: useUpd ? 'update' : 'sk', updates: updatesAll,
       pegawaiTotal: recs.length, filteredBelmawa: anyBel && recs.length !== all.length, showNames: showNames, masked: mask,
       dataPer: imp.length ? imp[imp.length - 1].waktu : ''
     };

@@ -128,8 +128,15 @@
               <h3 style="margin:0">Peta Jabatan Direktorat Pembelajaran dan Kemahasiswaan</h3>
               <div class="hint" id="petaSk"></div>
             </div>
-            <button class="btn ghost sm" id="btnPetaRefresh" type="button">Muat ulang</button>
+            <div class="row">
+              <select id="petaBasis" title="Dasar kebutuhan (K)">
+                <option value="update">K terupdate (SK + persetujuan instansi pembina)</option>
+                <option value="sk">K sesuai SK 181/M/KEP/2026 saja</option>
+              </select>
+              <button class="btn ghost sm" id="btnPetaRefresh" type="button">Muat ulang</button>
+            </div>
           </div>
+          <div class="msg" id="petaUpdInfo"></div>
           <div class="legend-row">
             <span><b>K</b> = kebutuhan menurut SK</span>
             <span><b>B</b> = kondisi eksisting: jumlah pegawai yang jabatannya sesuai (dari data pegawai terakhir diimpor)</span>
@@ -167,6 +174,14 @@
         <div class="card">
           <h3>Rincian per jabatan</h3>
           <div class="tbl-wrap peta-wrap"><table class="tbl" id="tblPeta"></table></div>
+        </div>
+        <div class="card hidden" id="formasiCard">
+          <div class="card-h">
+            <div><h3 style="margin:0">Pembaruan formasi (persetujuan instansi pembina / KemenPANRB)</h3>
+              <div class="hint">Kebutuhan pada daftar ini menggantikan angka SK untuk jabatan yang sama. Hapus satu baris untuk kembali ke angka SK.</div></div>
+            <button class="btn primary sm" id="btnFormasiAdd" type="button">+ Tambah / ubah formasi</button>
+          </div>
+          <div class="tbl-wrap"><table class="tbl" id="tblFormasi"></table></div>
         </div>
         <div class="card hidden" id="petaOutsideCard">
           <h3 id="petaOutsideTitle">Pegawai dengan jabatan di luar peta jabatan</h3>

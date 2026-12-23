@@ -595,12 +595,13 @@
   /* ================= PETA JABATAN ================= */
   var PETA_CHARTS = [];
   $('btnPetaRefresh').addEventListener('click', loadPeta);
+  $('petaBasis').addEventListener('change', loadPeta);
   ['petaKelompok', 'petaStatus'].forEach(function (id) { $(id).addEventListener('change', renderPeta); });
   $('petaCari').addEventListener('input', function () { clearTimeout(S.petaT); S.petaT = setTimeout(renderPeta, 250); });
 
   function loadPeta() {
     loading(true);
-    withToken('apiGetPetaJabatan').then(function (d) { S.peta = d; renderPeta(); })
+    withToken('apiGetPetaJabatan', $('petaBasis').value).then(function (d) { S.peta = d; renderPeta(); })
       .catch(function (e) { toast(e.message); }).finally(function () { loading(false); });
   }
 
@@ -629,7 +630,7 @@
 
     // Judul
     g.appendChild(sv('text', { x: 20, y: 30, 'font-size': 18, 'font-weight': 700, fill: '#0b2e59' }, 'PETA JABATAN DIREKTORAT PEMBELAJARAN DAN KEMAHASISWAAN'));
-    g.appendChild(sv('text', { x: 20, y: 50, 'font-size': 11, fill: '#5b6675' }, 'Kebutuhan (K) sesuai Kepmen Diktisaintek ' + d.sk.nomor + ' · B = kondisi eksisting' + (d.dataPer ? ' (data ' + d.dataPer + ')' : '')));
+    g.appendChild(sv('text', { x: 20, y: 50, 'font-size': 11, fill: '#5b6675' }, 'Kebutuhan (K) sesuai Kepmen Diktisaintek ' + d.sk.nomor + (d.basis === 'update' && (d.updates || []).length ? ' dan pembaruan formasi instansi pembina (*)' : '') + ' · B = kondisi eksisting' + (d.dataPer ? ' (data ' + d.dataPer + ')' : '')));
 
     function box(x, y, w, h, title, sub, hr) {
       g.appendChild(sv('rect', { x: x, y: y, width: w, height: h, fill: '#0b2e59', rx: 4 }));
@@ -655,7 +656,8 @@
         var yy = y + ROW * (i + 1), sel = r.b - r.k; tot.b += r.b; tot.k += r.k;
         if (sel < 0) g.appendChild(sv('rect', { x: x, y: yy, width: w, height: ROW, fill: '#fdf1f0' }));
         var name = r.nama.length > 46 ? r.nama.slice(0, 45) + '…' : r.nama;
-        cell(0, yy, String(i + 1)); cell(1, yy, name); cell(2, yy, String(r.kelas)); cell(3, yy, String(r.b)); cell(4, yy, String(r.k));
+        cell(0, yy, String(i + 1)); cell(1, yy, name); cell(2, yy, String(r.kelas)); cell(3, yy, String(r.b));
+        cell(4, yy, String(r.k) + (r.upd ? '*' : ''), r.upd ? { bold: true, fill: '#0b5cad' } : null);
         cell(5, yy, (sel > 0 ? '+' : '') + sel, { bold: true, fill: selColor(sel) });
       });
       var yT = y + ROW * (rows.length + 1);
@@ -709,6 +711,9 @@
     var e1 = table(ux1, uY + bh + 10, uw, 'Jabatan', body(U.PM));
     var e2 = table(ux2, uY + bh + 10, uw, 'Jabatan', body(U.TU));
     var H = Math.max(e1, e2) + 40;
+    var ups = d.basis === 'update' ? (d.updates || []) : [];
+    var surat = {}; ups.forEach(function (u) { surat[u.nomor_surat + (u.tanggal_surat ? ' tanggal ' + u.tanggal_surat : '') + (u.instansi ? ' (' + u.instansi + ')' : '')] = 1; });
+    if (ups.length) { H += 16; g.appendChild(sv('text', { x: 20, y: H - 30, 'font-size': 9.5, fill: '#0b5cad' }, '* Kebutuhan diperbarui berdasarkan persetujuan instansi pembina: ' + Object.keys(surat).join('; ') + '.')); }
     g.appendChild(sv('text', { x: 20, y: H - 14, 'font-size': 9.5, fill: '#5b6675' }, 'Warna +/-: merah = kurang dari kebutuhan, hijau = sesuai, cokelat = melebihi. Baris berlatar merah muda = formasi belum terpenuhi. Dicetak dari Dashboard Kepegawaian.'));
     svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
     svg.querySelector('#bgRect').setAttribute('height', H);
@@ -740,6 +745,80 @@
     img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(baganSvgText());
   });
 
+  function renderUpdInfo(d) {
+    var box = $('petaUpdInfo'), ups = d.updates || [];
+    var changed = d.rows.filter(function (r) { return r.update; });
+    if (d.basis !== 'update') {
+      box.className = 'msg'; box.textContent = 'Menampilkan kebutuhan sesuai SK 181/M/KEP/2026 tanpa pembaruan.' + (ups.length ? ' Ada ' + ups.length + ' pembaruan formasi yang tidak diterapkan; pilih "K terupdate" untuk menerapkannya.' : '');
+      return;
+    }
+    if (!ups.length) { box.className = 'msg'; box.textContent = 'Belum ada pembaruan formasi. Kebutuhan mengikuti SK 181/M/KEP/2026.'; return; }
+    var bySurat = {};
+    changed.forEach(function (r) { var k = r.update.nomor + (r.update.tanggal ? ' (' + r.update.tanggal + ')' : '') + (r.update.instansi ? ' · ' + r.update.instansi : ''); (bySurat[k] = bySurat[k] || []).push(r.nama + ': ' + (r.baru ? 'baru' : r.kSk) + ' → ' + r.k); });
+    box.className = 'msg ok'; clear(box);
+    append(box, [h('b', { text: 'Peta terupdate. ' }), 'Kebutuhan berikut menggantikan angka SK:']);
+    Object.keys(bySurat).forEach(function (k) { append(box, h('div', {}, h('span', { text: 'Dasar ' + k + ' — ' }), bySurat[k].join(' · '))); });
+  }
+
+  function renderFormasi(d) {
+    var card = $('formasiCard'), isAdmin = S.user && S.user.role === 'ADMIN';
+    show(card, !!isAdmin); if (!isAdmin) return;
+    var t = clear($('tblFormasi')), ups = d.updates || [];
+    append(t, h('thead', {}, h('tr', {}, ['Jabatan', 'Kelas', 'Kebutuhan', 'Dasar surat', 'Instansi', 'Diubah', ''].map(function (x, i) { return h('th', { class: i === 1 || i === 2 ? 'num' : '', text: x }); }))));
+    var tb = h('tbody');
+    if (!ups.length) tb.appendChild(h('tr', {}, h('td', { colspan: 7, class: 'muted', text: 'Belum ada pembaruan formasi.' })));
+    ups.forEach(function (u) {
+      tb.appendChild(h('tr', {}, h('td', {}, h('b', { text: u.jabatan }), u.keterangan ? h('div', { class: 'unit-split', text: u.keterangan }) : null),
+        h('td', { class: 'num', text: u.kelas }), h('td', { class: 'num', text: u.kebutuhan }),
+        h('td', { text: u.nomor_surat + (u.tanggal_surat ? ' · ' + u.tanggal_surat : '') }), h('td', { text: u.instansi }),
+        h('td', { class: 'unit-split', text: (u.diubah_oleh || '') + (u.waktu ? ' · ' + u.waktu : '') }),
+        h('td', {}, h('div', { class: 'row' }, h('button', { class: 'btn ghost sm', text: 'Ubah', onclick: function () { formasiForm(u); } }),
+          h('button', { class: 'btn ghost sm', text: 'Hapus', onclick: function () {
+            confirmModal('Hapus pembaruan formasi', [h('p', { text: 'Kebutuhan ' + u.jabatan + ' akan kembali mengikuti SK 181/M/KEP/2026.' })], 'Hapus', function () {
+              loading(true); withToken('apiDeleteFormasi', u.jabatan).then(function () { toast('Pembaruan formasi dihapus.'); loadPeta(); })
+                .catch(function (e) { toast(e.message); }).finally(function () { loading(false); });
+            }, true);
+          } })))));
+    });
+    t.appendChild(tb);
+  }
+
+  $('btnFormasiAdd').addEventListener('click', function () { formasiForm(null); });
+  function formasiForm(u) {
+    var d = S.peta || { rows: [] };
+    var dl = h('datalist', { id: 'dlJab' }, d.rows.filter(function (r) { return r.kelompok !== 'Struktural'; }).map(function (r) { return h('option', { value: r.nama }); }));
+    var f = {
+      jabatan: h('input', { list: 'dlJab', value: u ? u.jabatan : '', maxlength: 120, placeholder: 'mis. Analis Kebijakan Ahli Muda' }),
+      kelas: h('input', { type: 'number', min: 1, max: 17, value: u ? u.kelas : '' }),
+      kebutuhan: h('input', { type: 'number', min: 0, max: 999, value: u ? u.kebutuhan : '' }),
+      nomor: h('input', { value: u ? u.nomor_surat : '', maxlength: 80, placeholder: 'mis. B/5676/M.SM.01.00/2026' }),
+      tanggal: h('input', { value: u ? u.tanggal_surat : '', maxlength: 40, placeholder: 'mis. 17 November 2026' }),
+      instansi: h('input', { value: u ? u.instansi : 'Kementerian PANRB', maxlength: 80 }),
+      ket: h('input', { value: u ? u.keterangan : '', maxlength: 200 })
+    };
+    var info = h('p', { class: 'hint' });
+    var sync = function () {
+      var r = d.rows.filter(function (x) { return x.nama.toLowerCase() === f.jabatan.value.trim().toLowerCase(); })[0];
+      if (r) { if (!f.kelas.value) f.kelas.value = r.kelas; info.textContent = 'Kebutuhan saat ini: ' + r.k + (r.kSk != null && r.update ? ' (SK: ' + (r.baru ? '—' : r.kSk) + ')' : ' (sesuai SK)') + ' · kelas ' + r.kelas + '.'; }
+      else info.textContent = f.jabatan.value ? 'Jabatan belum ada di peta; akan ditambahkan ke Kelompok Jabatan Fungsional.' : '';
+    };
+    f.jabatan.addEventListener('change', sync); f.jabatan.addEventListener('input', sync);
+    var err = h('div', { class: 'msg err hidden' });
+    openModal([h('h3', { text: u ? 'Ubah pembaruan formasi' : 'Tambah pembaruan formasi' }), dl,
+      h('label', {}, 'Nama jabatan (dengan jenjang)', f.jabatan), info,
+      h('div', { class: 'row' }, h('label', {}, 'Kelas jabatan', f.kelas), h('label', {}, 'Kebutuhan baru', f.kebutuhan)),
+      h('label', {}, 'Nomor surat persetujuan/rekomendasi', f.nomor), h('label', {}, 'Tanggal surat', f.tanggal),
+      h('label', {}, 'Instansi', f.instansi), h('label', {}, 'Keterangan (opsional)', f.ket), err,
+      h('div', { class: 'row end' }, h('button', { class: 'btn ghost', text: 'Batal', onclick: closeModal }),
+        h('button', { class: 'btn primary', text: 'Simpan', onclick: function () {
+          loading(true);
+          withToken('apiSaveFormasi', { jabatan: f.jabatan.value, kelas: f.kelas.value, kebutuhan: f.kebutuhan.value, nomor_surat: f.nomor.value, tanggal_surat: f.tanggal.value, instansi: f.instansi.value, keterangan: f.ket.value })
+            .then(function () { closeModal(); toast('Formasi tersimpan.'); loadPeta(); })
+            .catch(function (e) { msg(err, e.message, 'err'); }).finally(function () { loading(false); });
+        } }))]);
+    sync();
+  }
+
   function statusOf(r) { return r.selisih < 0 ? 'kurang' : r.selisih > 0 ? 'lebih' : 'pas'; }
   function statusPill(r) {
     var st = statusOf(r);
@@ -752,6 +831,7 @@
     $('petaSk').textContent = 'Sesuai Keputusan Menteri Nomor ' + d.sk.nomor + ' tanggal ' + d.sk.tanggal + ' · Kondisi eksisting dari data pegawai' +
       (d.dataPer ? ' impor ' + d.dataPer : '') + ' (' + fmt(d.pegawaiTotal) + ' pegawai' + (d.filteredBelmawa ? ' Direktorat Belmawa' : '') + ')' +
       (d.alihDaya ? ' · ' + fmt(d.alihDaya) + ' tenaga alih daya tidak dihitung karena bukan formasi ASN' : '');
+    renderUpdInfo(d); renderFormasi(d);
     var kel = $('petaKelompok').value, stF = $('petaStatus').value, q = $('petaCari').value.trim().toLowerCase();
     var rows = d.rows.filter(function (r) {
       if (kel && r.kelompok !== kel) return false;
@@ -816,8 +896,10 @@
     if (!rows.length) tb.appendChild(h('tr', {}, h('td', { colspan: cols.length, class: 'muted', text: 'Tidak ada jabatan yang sesuai filter.' })));
     rows.forEach(function (r) {
       var split = r.units.length > 1 ? h('div', { class: 'unit-split', text: r.units.map(function (u) { return u.unit.replace('Subdirektorat ', 'Subdit ').replace('Subbagian ', 'Subbag ') + ': K ' + u.k; }).join(' · ') }) : h('div', { class: 'unit-split', text: r.units[0].unit });
-      var cells = [h('td', { class: 'num', text: r.kelas }), h('td', {}, h('b', { text: r.nama }), split), h('td', { text: r.kelompok }),
-        h('td', { class: 'num', text: r.k }), h('td', { class: 'num', text: r.b }), h('td', {}, statusPill(r)), h('td', { class: 'num', text: r.bSk })];
+      var cells = [h('td', { class: 'num', text: r.kelas }), h('td', {}, h('b', { text: r.nama }),
+          r.update ? h('span', { class: 'upd-badge', text: 'diperbarui', title: 'Dasar: ' + r.update.nomor + ' (' + r.update.tanggal + ') · ' + r.update.instansi }) : null, split), h('td', { text: r.kelompok }),
+        h('td', { class: 'num' }, r.update ? [h('span', { class: 'k-old', text: r.baru ? 'baru' : r.kSk, title: 'Kebutuhan menurut SK 181/M/KEP/2026' }), h('b', { text: r.k })] : String(r.k)),
+        h('td', { class: 'num', text: r.b }), h('td', {}, statusPill(r)), h('td', { class: 'num', text: r.bSk })];
       if (d.showNames) {
         var td = h('td');
         if (!r.pegawai.length) td.appendChild(h('span', { class: 'muted', text: '— belum ada pegawai' }));
