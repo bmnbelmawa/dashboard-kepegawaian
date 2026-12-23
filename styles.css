@@ -7,8 +7,8 @@
 html, body { margin: 0; font-family: 'Plus Jakarta Sans', system-ui, -apple-system, 'Segoe UI', sans-serif; color: var(--ink); background: var(--bg); font-size: 14px; }
 .hidden { display: none !important; }
 h3 { margin: 0 0 12px; font-size: 16px; }
-input, select { font: inherit; padding: 9px 11px; border: 1px solid #cfd8e3; border-radius: 8px; background: #fff; color: var(--ink); min-width: 0; }
-input:focus, select:focus { outline: 2px solid var(--series-1); outline-offset: 0; border-color: transparent; }
+input, select, textarea { font: inherit; padding: 9px 11px; border: 1px solid #cfd8e3; border-radius: 8px; background: #fff; color: var(--ink); min-width: 0; }
+input:focus, select:focus, textarea:focus { outline: 2px solid var(--series-1); outline-offset: 0; border-color: transparent; }
 label { display: flex; flex-direction: column; gap: 6px; font-weight: 600; font-size: 13px; margin-bottom: 12px; }
 .muted { color: var(--ink-2); } .hint { color: var(--ink-2); font-size: 12px; margin: 6px 0; }
 .btn { font: inherit; font-weight: 600; border-radius: 8px; padding: 9px 16px; border: 1px solid transparent; cursor: pointer; background: #e9eef5; color: var(--ink); }
@@ -189,5 +189,7 @@ label.opt input { width: auto; margin: 0; }
 .rp-nom th, .rp-nom td { padding: 2px 3px; }
 .rp-nom th.grp { background: #d9e3f0; text-align: center; }
 .rp-nom td.upd { font-weight: 700; } .rp-nom td.nw { white-space: nowrap; }
+textarea { resize: vertical; font-weight: 400; }
+td.wrap { white-space: normal; max-width: 280px; }
 .form-2.sub { background: var(--bg); border-radius: 10px; padding: 10px 12px 0; margin: 0 0 8px; }
 .form-2.sub.hidden { display: none; }

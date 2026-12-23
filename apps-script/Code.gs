@@ -31,7 +31,7 @@ var SH = { DATA: 'DATA_PEGAWAI', USERS: 'USERS', AUDIT: 'AUDIT_LOG', CONFIG: 'CO
 /** Kolom data yang disimpan — HANYA ini. Kolom lain dari Excel dibuang. */
 var FIELDS = ['nip', 'nama', 'jk', 'tgl_lahir', 'status', 'kedudukan', 'golongan', 'tmt_gol', 'jabatan',
   'jenis_jabatan', 'jenjang', 'tmt_jabatan', 'pendidikan', 'jurusan', 'tmt_cpns', 'unit_kerja', 'unor_induk', 'kelas_jabatan',
-  'satker', 'eselon1', 'eselon', 'bup'];
+  'satker', 'eselon1', 'eselon', 'bup', 'alamat', 'no_hp', 'status_kawin', 'jml_anak'];
 var DATA_COLS = 'A:' + String.fromCharCode(64 + FIELDS.length);
 
 var USER_HEADERS = ['username', 'nama', 'email', 'role', 'salt', 'hash', 'active', 'must_change', 'created', 'last_login'];
@@ -778,7 +778,8 @@ function apiGetPetaJabatan(token, basis) {
 var PROFIL_SHEET = 'PROFIL_LAYANAN';
 var PROFIL_FIELDS = ['nip', 'pendidikan', 'jurusan', 'tahun_lulus', 'golongan', 'tmt_gol', 'no_sk_kp', 'tmt_kgb', 'no_sk_kgb',
   'slks10', 'slks20', 'slks30', 'diubah_oleh', 'waktu', 'jabatan', 'kelas_jabatan', 'tmt_jabatan', 'no_sk_jabatan',
-  'kedudukan', 'bko_tempat', 'no_sk_bko', 'tubel_kategori', 'tubel_mulai', 'tubel_selesai', 'no_sk_tubel', 'impor_snapshot'];
+  'kedudukan', 'bko_tempat', 'no_sk_bko', 'tubel_kategori', 'tubel_mulai', 'tubel_selesai', 'no_sk_tubel', 'impor_snapshot',
+  'tgl_lahir', 'alamat', 'no_hp', 'status_kawin', 'jml_anak'];
 var KED_LIST = ['Aktif', 'BKO di Tempat Lain', 'Tugas Belajar'];
 var TUBEL_KAT = ['Meninggalkan tugas', 'Tidak meninggalkan tugas'];
 /** Kedudukan tampilan: tugas belajar dirinci per kategori. */
@@ -865,9 +866,12 @@ function apiGetLayanan(token) {
       var sl = pns ? slksInfo_(r, p, now) : null;
       var d = derive_(r, now, cfg);
       var lengkap = { pendidikan: !!(r.pendidikan && r.pendidikan !== UNKNOWN), tmt_gol: !!r.tmt_gol, tmt_kgb: !!(p && p.tmt_kgb), slks: !!(p && (p.slks10 || p.slks20 || p.slks30)) || (sl && sl.mk < 10),
-        jabatan: !!(r.jabatan && r.kelas_jabatan && r.tmt_jabatan) };
+        jabatan: !!(r.jabatan && r.kelas_jabatan && r.tmt_jabatan),
+        pribadi: !!(r.tgl_lahir && r.alamat && r.no_hp && r.status_kawin && String(r.jml_anak || '') !== '') };
       return {
         id: pegId_(r.nip), nama: r.nama, nip: mask ? maskNip_(r.nip) : r.nip, status: r.status, golongan: r.golongan || '', jabatan: jabFull_(r),
+        tgl_lahir: r.tgl_lahir || '', alamat: r.alamat || '', no_hp: mask ? maskHp_(r.no_hp || '') : (r.no_hp || ''), hpMasked: !!(mask && r.no_hp),
+        status_kawin: r.status_kawin || '', jml_anak: r.jml_anak == null ? '' : String(r.jml_anak),
         jk: r.jk || '', unit: r.unit_kerja && r.unit_kerja !== UNKNOWN ? tidyJab_(r.unit_kerja) : '', tmt_cpns: r.tmt_cpns || '',
         // kolom yang benar-benar berasal dari pemutakhiran (berbeda dari data impor, atau tidak ada di data impor)
         upd: p ? PROFIL_EDIT.filter(function (f) {
@@ -880,7 +884,7 @@ function apiGetLayanan(token) {
         tmt_gol: r.tmt_gol || '', no_sk_kp: p ? p.no_sk_kp : '', tmt_kgb: p ? p.tmt_kgb : '', no_sk_kgb: p ? p.no_sk_kgb : '',
         jenis_jabatan: r.jenis_jabatan || '', kelas_jabatan: r.kelas_jabatan || '', kelasPeta: kp ? String(kp) : '', tmt_jabatan: r.tmt_jabatan || '',
         no_sk_jabatan: p ? p.no_sk_jabatan : '',
-        konflik: (r._konflik || []).map(function (f) { return { f: f, label: OVR_LABEL[f], impor: String(r._imp[f] || ''), profil: String(p[f] || '') }; }),
+        konflik: (r._konflik || []).map(function (f) { var hm = function (v) { v = String(v || ''); return f === 'no_hp' && mask ? maskHp_(v) : v; }; return { f: f, label: OVR_LABEL[f], impor: hm(r._imp[f]), profil: hm(p[f]) }; }),
         usia: d.usia, bup: d.bup, tmtPensiun: pns && d.tmtPensiun ? fmtDate_(d.tmtPensiun) : '', tmtPensiunIso: pns && d.tmtPensiun ? isoDate_(d.tmtPensiun) : '',
         pensiunDays: pns && d.tmtPensiun ? Math.round((d.tmtPensiun - now) / 86400000) : null,
         kedudukan: r.kedudukan || '', kedBase: kedBase_(r.kedudukan), kedUpdated: !!(p && p.kedudukan),
@@ -921,12 +925,15 @@ var PROFIL_SECTIONS = {
   pendidikan: ['pendidikan', 'jurusan', 'tahun_lulus'],
   kp: ['golongan', 'tmt_gol', 'no_sk_kp'],
   kgb: ['tmt_kgb', 'no_sk_kgb'],
-  slks: ['slks10', 'slks20', 'slks30']
+  slks: ['slks10', 'slks20', 'slks30'],
+  pribadi: ['tgl_lahir', 'alamat', 'no_hp', 'status_kawin', 'jml_anak']
 };
 /** Kolom yang menimpa data impor (dipantau bila data impor berubah setelah dimutakhirkan). */
-var OVR_FIELDS = ['kedudukan', 'jabatan', 'kelas_jabatan', 'tmt_jabatan', 'pendidikan', 'jurusan', 'golongan', 'tmt_gol'];
+var OVR_FIELDS = ['kedudukan', 'jabatan', 'kelas_jabatan', 'tmt_jabatan', 'pendidikan', 'jurusan', 'golongan', 'tmt_gol',
+  'tgl_lahir', 'alamat', 'no_hp', 'status_kawin', 'jml_anak'];
 var OVR_LABEL = { kedudukan: 'Kedudukan', jabatan: 'Nama jabatan', kelas_jabatan: 'Kelas jabatan', tmt_jabatan: 'TMT jabatan',
-  pendidikan: 'Pendidikan', jurusan: 'Jurusan', golongan: 'Golongan', tmt_gol: 'TMT golongan' };
+  pendidikan: 'Pendidikan', jurusan: 'Jurusan', golongan: 'Golongan', tmt_gol: 'TMT golongan',
+  tgl_lahir: 'Tanggal lahir', alamat: 'Alamat', no_hp: 'Nomor HP', status_kawin: 'Status pernikahan', jml_anak: 'Jumlah anak' };
 function ovrKey_(f, v) {
   v = String(v == null ? '' : v).trim();
   if (f === 'jabatan') return jabKey_(intiJabatan_(v));
@@ -949,7 +956,7 @@ function konflikProfil_(pf, imp) {
 function writeProfil_(r, next, user) {
   var sh = layananSheet_(PROFIL_SHEET, PROFIL_FIELDS);
   if (sh.getLastColumn() < PROFIL_FIELDS.length) sh.getRange(1, 1, 1, PROFIL_FIELDS.length).setValues([PROFIL_FIELDS]).setFontWeight('bold');
-  sh.getRange('A:M').setNumberFormat('@'); sh.getRange('O:Z').setNumberFormat('@');
+  sh.getRange('A:M').setNumberFormat('@'); sh.getRange('O:AE').setNumberFormat('@');
   var old = getProfilMap_()[r.nip] || {};
   var row = PROFIL_FIELDS.map(function (f) { return f === 'nip' ? r.nip : f === 'diubah_oleh' ? user : f === 'waktu' ? new Date() : (next[f] == null ? '' : String(next[f])); });
   if (old._row) sh.getRange(old._row, 1, 1, row.length).setValues([row]); else sh.appendRow(row);
@@ -988,6 +995,17 @@ function apiSaveProfil(token, id, data) {
       c.tmt_kgb = normDate_(str('tmt_kgb', 30)); c.no_sk_kgb = str('no_sk_kgb', 80);
       if (data.tmt_kgb && !c.tmt_kgb) throw userErr_('Format TMT KGB tidak valid.');
     }
+    if (sections.indexOf('pribadi') >= 0) {
+      c.tgl_lahir = normDate_(str('tgl_lahir', 30)); c.alamat = str('alamat', 200);
+      c.no_hp = has('no_hp') ? normHp_(str('no_hp', 30)) : null; // null = tidak diubah (nomor disamarkan untuk pengelola)
+      c.status_kawin = str('status_kawin', 20);
+      c.jml_anak = str('jml_anak', 3).replace(/\D/g, '');
+      if (data.tgl_lahir && !c.tgl_lahir) throw userErr_('Format tanggal lahir tidak valid.');
+      if (c.tgl_lahir) { var umur = diffYM_(parseIso_(c.tgl_lahir), new Date()).y; if (umur < 17 || umur > 75) throw userErr_('Tanggal lahir tidak wajar (usia ' + umur + ' tahun).'); }
+      if (has('no_hp') && data.no_hp && !c.no_hp) throw userErr_('Nomor HP tidak valid (8–15 digit).');
+      if (c.status_kawin && KAWIN_LIST.indexOf(c.status_kawin) < 0) throw userErr_('Status pernikahan tidak valid.');
+      if (c.jml_anak !== '') { if (Number(c.jml_anak) > 20) throw userErr_('Jumlah anak tidak wajar.'); c.jml_anak = String(Number(c.jml_anak)); }
+    }
     if (sections.indexOf('slks') >= 0) { c.slks10 = str('slks10', 60); c.slks20 = str('slks20', 60); c.slks30 = str('slks30', 60); }
     if (sections.indexOf('jabatan') >= 0) {
       c.jabatan = tidyJab_(str('jabatan', 150)).slice(0, 150);
@@ -1021,7 +1039,7 @@ function apiSaveProfil(token, id, data) {
     try {
       var old = getProfilMap_()[r.nip] || {}, next = {};
       PROFIL_EDIT.forEach(function (f) { next[f] = old[f] || ''; });
-      sections.forEach(function (k) { PROFIL_SECTIONS[k].forEach(function (f) { next[f] = c[f] == null ? '' : c[f]; }); });
+      sections.forEach(function (k) { PROFIL_SECTIONS[k].forEach(function (f) { if (c[f] === null) return; next[f] = c[f] == null ? '' : c[f]; }); });
       next.impor_snapshot = JSON.stringify(r._imp || {}); // data impor saat ini, pembanding bila impor berikutnya berubah
       writeProfil_(r, next, s.u);
     } finally { lock.releaseLock(); }
@@ -1403,6 +1421,10 @@ function normalizeRecord_(raw) {
   r.eselon1 = fixNarasi_(g('eselon1'));
   if (isAlihDaya_(r)) { r.status = 'Non-ASN'; r.jenis_jabatan = 'Alih Daya'; }
   r.kedudukan = normKedudukan_(g('kedudukan'));
+  r.alamat = g('alamat').replace(/[\u0000-\u001f]/g, '');
+  r.no_hp = normHp_(g('no_hp'));
+  r.status_kawin = normKawin_(g('status_kawin'));
+  var ja = g('jml_anak').replace(/\D/g, ''); r.jml_anak = ja !== '' && Number(ja) <= 20 ? String(Number(ja)) : '';
   r.tmt_jabatan = normDate_(g('tmt_jabatan'));
   r.kelas_jabatan = g('kelas_jabatan').replace(/[^0-9]/g, '');
   return r;
@@ -1417,6 +1439,24 @@ function normStatus_(v, nip) {
   if (!s && nip && nip.length === 18) return 'PNS';
   return s ? 'Non-ASN' : UNKNOWN;
 }
+
+function normHp_(v) {
+  var d = String(v || '').replace(/[^0-9+]/g, '');
+  if (/^\+?62/.test(d)) d = '0' + d.replace(/^\+?62/, '');
+  d = d.replace(/\D/g, '');
+  return d.length >= 8 && d.length <= 15 ? d : '';
+}
+var KAWIN_LIST = ['Belum kawin', 'Kawin', 'Cerai hidup', 'Cerai mati'];
+function normKawin_(v) {
+  var s = String(v || '').toUpperCase();
+  if (!s) return '';
+  if (/BELUM|LAJANG|TIDAK KAWIN/.test(s)) return 'Belum kawin';
+  if (/CERAI\s*MATI|JANDA MATI|DUDA MATI/.test(s)) return 'Cerai mati';
+  if (/CERAI|JANDA|DUDA/.test(s)) return 'Cerai hidup';
+  if (/KAWIN|MENIKAH|NIKAH/.test(s)) return 'Kawin';
+  return '';
+}
+function maskHp_(h) { return h && h.length > 6 ? h.slice(0, 4) + '•'.repeat(h.length - 7) + h.slice(-3) : (h ? '•••' : ''); }
 
 function normKedudukan_(v) {
   var s = v.toUpperCase();
@@ -1692,6 +1732,7 @@ function readRecords_() {
       if (pf.tmt_gol) o.tmt_gol = pf.tmt_gol;
       if (pf.tmt_jabatan) o.tmt_jabatan = pf.tmt_jabatan;
       if (pf.kedudukan) o.kedudukan = kedTampil_(pf.kedudukan, pf.tubel_kategori);
+      ['tgl_lahir', 'alamat', 'no_hp', 'status_kawin', 'jml_anak'].forEach(function (f) { if (pf[f] !== '' && pf[f] != null) o[f] = pf[f]; });
       if (pf.jabatan && o.jenis_jabatan !== 'Alih Daya') {
         o.jabatan = pf.jabatan;
         o.jenis_jabatan = classifyJabatan_('', pf.jabatan);
