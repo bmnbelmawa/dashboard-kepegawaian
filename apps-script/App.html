@@ -964,9 +964,19 @@
     slks: [['ok', 'Memenuhi syarat & belum menerima'], ['10', 'X tahun'], ['20', 'XX tahun'], ['30', 'XXX tahun'], ['', 'Semua PNS']],
     usulan: [['aktif', 'Usulan aktif (diajukan/diproses)'], ['', 'Semua usulan'], ['KGB', 'KGB'], ['KP', 'KP'], ['Satyalancana', 'Satyalancana'], ['Pensiun', 'Pensiun'], ['Selesai', 'Selesai'], ['Ditolak', 'Ditolak']]
   };
+  var BULAN = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
+  LAY_FILTERS.ultah = [['today', 'Hari ini'], ['week', '7 hari ke depan']].concat(BULAN.map(function (b, i) { return ['m' + (i + 1), 'Bulan ' + b]; }));
   function setLayFilterOptions() {
     var sel = clear($('layFilter'));
     LAY_FILTERS[S.layPanel].forEach(function (o) { sel.appendChild(h('option', { value: o[0], text: o[1] })); });
+    if (S.layPanel === 'ultah') sel.value = 'm' + (new Date().getMonth() + 1);
+  }
+  /** Hari menuju ulang tahun berikutnya (0 = hari ini). */
+  function ultahDays(u, today) {
+    var y = today.getFullYear(), next = new Date(y, u.bulan - 1, u.tgl);
+    if (u.bulan === 2 && u.tgl === 29 && next.getMonth() !== 1) next = new Date(y, 1, 28);
+    if (next < today) next = new Date(y + 1, u.bulan - 1, u.tgl);
+    return Math.round((next - today) / 86400000);
   }
   function isLengkap(r) { return r.lengkap.pendidikan && r.lengkap.tmt_gol && r.lengkap.tmt_kgb && r.lengkap.slks && r.lengkap.jabatan && r.lengkap.pribadi; }
   function roman(n) { return n === 10 ? 'X' : n === 20 ? 'XX' : 'XXX'; }
@@ -981,6 +991,16 @@
       if (f) return u.jenis === f;
       return true;
     });
+    if (P === 'ultah') {
+      var td = new Date(); td = new Date(td.getFullYear(), td.getMonth(), td.getDate());
+      return d.ultah.filter(function (u) {
+        if (q && u.nama.toLowerCase().indexOf(q) < 0) return false;
+        u.days = ultahDays(u, td);
+        if (f === 'today') return u.days === 0;
+        if (f === 'week') return u.days <= 7;
+        return 'm' + u.bulan === f;
+      }).sort(function (a, b) { return f === 'week' ? a.days - b.days : a.tgl - b.tgl || a.nama.localeCompare(b.nama); });
+    }
     var rows = d.rows.filter(match);
     if (P === 'profil') return rows.filter(function (r) { return !f || (f === 'konflik' ? r.konflik.length : f === 'kurang' ? !isLengkap(r) : !r.lengkap[f]); });
     if (P === 'pribadi') return rows.filter(function (r) { return !f || (f === 'kurang' ? !r.lengkap.pribadi : String(r[f] || '') === ''); });
@@ -1043,6 +1063,7 @@
     var P = S.layPanel, list = layRows(), t = clear($('tblLay'));
     show($('btnLayExport'), P !== 'profil');
     var notes = {
+      ultah: 'Seluruh pegawai (termasuk non-ASN) yang tanggal lahirnya tercatat. Unduhan Excel hanya memuat tanggal dan bulan (tanpa tahun lahir dan usia), sehingga aman dipakai untuk daftar ucapan.',
       pribadi: 'Data pribadi hanya terlihat oleh ADMIN dan PENGELOLA (tidak pernah oleh PIMPINAN). Setiap pemutakhiran dan ekspor tercatat di log audit.',
       pensiun: 'TMT pensiun = tanggal 1 bulan berikutnya setelah mencapai BUP. Siapkan berkas usulan pensiun jauh hari sesuai jadwal Biro SDM; usulan yang dibuat dapat dipantau di "Usulan & Status".',
       profil: 'Klik label kelengkapan untuk memutakhirkan bagian tersebut. Data hasil pemutakhiran disimpan terpisah dan diutamakan atas data impor, sehingga tetap ada walaupun data pegawai diimpor ulang.',
@@ -1098,6 +1119,18 @@
           h('td', {}, h('b', { text: r.kelas_jabatan || '—' }), beda ? h('div', { class: 'unit-split status-warn', text: 'peta: ' + r.kelasPeta }) : null),
           h('td', { text: r.tmt_jabatan || '—' }), h('td', { text: r.no_sk_jabatan || '—' }),
           h('td', {}, btn('Mutakhirkan', function () { profilForm(r, 'jabatan'); }, 'primary'))));
+      });
+    } else if (P === 'ultah') {
+      head(['Tanggal', 'Nama', 'Jabatan', 'Unit kerja', 'Usia ke-', '']);
+      empty(6);
+      var yNow = new Date().getFullYear();
+      list.forEach(function (u) {
+        var f0 = $('layFilter').value, nextY = new Date(Date.now() + u.days * 86400000).getFullYear();
+        var ke = (u.bulan === new Date().getMonth() + 1 && f0 !== 'week' ? yNow : nextY) - u.thn; // usia pada ulang tahun terdekat (bulan berjalan: tahun ini)
+        var badge = u.days === 0 ? h('span', { class: 'st lebih', text: '🎂 Hari ini' }) : u.days <= 7 ? h('span', { class: 'st pas', text: u.days + ' hari lagi' }) : null;
+        body.appendChild(h('tr', { class: u.days === 0 ? 'row-hl' : '' }, h('td', {}, h('b', { text: u.tgl + ' ' + BULAN[u.bulan - 1] })),
+          h('td', {}, h('b', { text: u.nama }), u.status && ['PNS', 'CPNS', 'PPPK'].indexOf(u.status) < 0 ? h('div', { class: 'unit-split', text: u.status }) : null),
+          h('td', { text: u.jabatan || '—' }), h('td', { class: 'wrap', text: u.unit || '—' }), h('td', { text: String(ke) }), h('td', {}, badge)));
       });
     } else if (P === 'pribadi') {
       head(['Nama', 'NIP', 'Tanggal lahir', 'Alamat', 'Nomor HP', 'Status pernikahan', 'Jumlah anak', '']);
@@ -1441,6 +1474,7 @@
     var P = S.layPanel, list = layRows();
     if (!list.length) return toast('Tidak ada data untuk diunduh.');
     var map = {
+      ultah: { name: 'Ulang_Tahun_Pegawai', cols: [['No', null], ['Tanggal', function (u) { return u.tgl + ' ' + BULAN[u.bulan - 1]; }], ['Nama', 'nama'], ['Jabatan', 'jabatan'], ['Unit kerja', 'unit']] },
       pribadi: { name: 'Data_Pribadi_Pegawai', cols: [['No', null], ['Nama', 'nama'], ['NIP', 'nip'], ['Tanggal lahir', 'tgl_lahir'], ['Alamat', 'alamat'], ['Nomor HP', 'no_hp'], ['Status pernikahan', 'status_kawin'], ['Jumlah anak', 'jml_anak']] },
       pensiun: { name: 'Nominatif_Pensiun', cols: [['No', null], ['Nama', 'nama'], ['NIP', 'nip'], ['Jabatan', 'jabatan'], ['Golongan', 'golongan'], ['Usia', 'usia'], ['BUP', 'bup'], ['TMT pensiun', 'tmtPensiun']] },
       kedudukan: { name: 'Nominatif_Kedudukan', cols: [['No', null], ['Nama', 'nama'], ['NIP', 'nip'], ['Jabatan', 'jabatan'], ['Kedudukan', 'kedBase'], ['Kategori tugas belajar', 'tubel_kategori'], ['Mulai', 'tubel_mulai'], ['Selesai', 'tubel_selesai'], ['Nomor SK tugas belajar', 'no_sk_tubel'], ['Tempat BKO', 'bko_tempat'], ['Nomor SK BKO', 'no_sk_bko']] },

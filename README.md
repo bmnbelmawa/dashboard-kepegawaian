@@ -62,6 +62,7 @@ Tab **Layanan Kepegawaian** (ADMIN/PENGELOLA) berisi:
 - **Jabatan & kelas**: nama jabatan (pilihan dari peta jabatan), kelas jabatan, TMT jabatan, dan nomor SK. Kelas yang sama dengan peta tidak disimpan agar tetap mengikuti peta; kelas berbeda ditandai. Hasilnya langsung dipakai di Dashboard dan Peta Jabatan.
 - **Kelengkapan data**: daftar periksa per pegawai; klik label (Kedudukan, Jabatan, Pendidikan, Golongan, KGB, Satyalancana) untuk membuka form bagian tersebut saja — penyimpanan parsial, bagian lain tidak tersentuh.
 - **Peringatan data impor berubah**: saat menyimpan, data impor saat itu dicatat sebagai pembanding. Bila impor berikutnya memuat nilai berbeda, pegawai ditandai; admin dapat *mengembalikan ke data impor* atau *tetap memakai hasil pemutakhiran*. Jumlahnya ditampilkan setelah impor.
+- **Ulang tahun**: pegawai (termasuk non-ASN) yang berulang tahun hari ini, 7 hari ke depan, atau pada bulan tertentu; unduhan Excel tanpa tahun lahir.
 - **Pensiun**: TMT pensiun ≤ 12/24 bulan/5 tahun, usulan Pensiun BUP, penanda pegawai yang masih aktif melewati TMT pensiun.
 - **Pemutakhiran profil**: pendidikan terakhir, golongan & TMT golongan, TMT KGB terakhir, nomor SK, dan Satyalancana yang sudah diterima. Data disimpan di sheet `PROFIL_LAYANAN` per NIP, diutamakan atas data impor, dan tetap ada setelah impor ulang. Riwayat perubahan dicatat di `RIWAYAT_PROFIL`.
 - **KGB**: jatuh tempo 2 tahun sejak TMT KGB terakhir (diperkirakan dari TMT CPNS bila kosong).

@@ -855,8 +855,16 @@ function apiGetLayanan(token) {
     var cfg = getConfig_(), now = new Date();
     var mask = s.r !== 'ADMIN' && isTrue_(cfg.MASK_NIP_PENGELOLA);
     var prof = getProfilMap_();
-    var recs = readRecords_().filter(function (r) { return r.nip && (r.status === 'PNS' || r.status === 'CPNS' || r.status === 'PPPK'); });
+    var all = readRecords_();
+    var recs = all.filter(function (r) { return r.nip && (r.status === 'PNS' || r.status === 'CPNS' || r.status === 'PPPK'); });
     var periode = nextKpPeriode_(now);
+    // Ulang tahun: semua pegawai (termasuk non-ASN) yang tanggal lahirnya diketahui
+    var ultah = [];
+    all.forEach(function (r) {
+      var t = parseIso_(r.tgl_lahir); if (!t || !r.nama) return;
+      ultah.push({ nama: r.nama, nip: '', jabatan: r.jabatan ? jabFull_(r) : '', unit: r.unit_kerja && r.unit_kerja !== UNKNOWN ? tidyJab_(r.unit_kerja) : '',
+        status: r.status || '', bulan: t.getMonth() + 1, tgl: t.getDate(), thn: t.getFullYear() });
+    });
     var KELAS = kelasResmi_();
     var rows = recs.map(function (r) {
       var kp = KELAS[jabKey_(intiJabatan_(r.jabatan))] || '';
@@ -906,7 +914,7 @@ function apiGetLayanan(token) {
     recs.forEach(function (r) { var n = intiJabatan_(r.jabatan); if (n && !jl[n]) jl[n] = r.kelas_jabatan || ''; });
     var petaSet = {}; PETA_UNITS.forEach(function (u) { u.rows.forEach(function (row) { petaSet[row[0]] = 1; }); });
     var jabatanList = Object.keys(jl).sort().map(function (n) { return { nama: n, kelas: petaSet[n] ? String(jl[n] || '') : '', peta: !!petaSet[n] }; });
-    return { rows: rows, jabatanList: jabatanList, usulan: getUsulan_(mask), periodeKp: fmtDate_(periode), statusList: USULAN_STATUS, asOf: fmtDate_(now) };
+    return { rows: rows, ultah: ultah, today: isoDate_(now), jabatanList: jabatanList, usulan: getUsulan_(mask), periodeKp: fmtDate_(periode), statusList: USULAN_STATUS, asOf: fmtDate_(now) };
   });
 }
 

@@ -191,5 +191,6 @@ label.opt input { width: auto; margin: 0; }
 .rp-nom td.upd { font-weight: 700; } .rp-nom td.nw { white-space: nowrap; }
 textarea { resize: vertical; font-weight: 400; }
 td.wrap { white-space: normal; max-width: 280px; }
+tr.row-hl td { background: #fff8e1; }
 .form-2.sub { background: var(--bg); border-radius: 10px; padding: 10px 12px 0; margin: 0 0 8px; }
 .form-2.sub.hidden { display: none; }
