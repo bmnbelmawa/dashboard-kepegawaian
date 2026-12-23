@@ -977,6 +977,7 @@
   var LAY_FILTERS = {
     profil: [['', 'Semua pegawai'], ['kurang', 'Belum lengkap'], ['pendidikan', 'Pendidikan belum diisi'], ['tmt_gol', 'TMT golongan belum diisi'], ['tmt_kgb', 'TMT KGB belum diisi'], ['slks', 'Satyalancana belum dicatat'], ['jabatan', 'Data jabatan belum lengkap']],
     jabatan: [['', 'Semua pegawai'], ['notmt', 'TMT jabatan belum diisi'], ['nokelas', 'Kelas jabatan belum diisi'], ['beda', 'Kelas berbeda dengan peta jabatan'], ['luar', 'Jabatan tidak ada di peta jabatan'], ['upd', 'Sudah dimutakhirkan']],
+    kedudukan: [['', 'Semua pegawai'], ['Aktif', 'Aktif'], ['BKO di Tempat Lain', 'BKO di tempat lain'], ['Tugas Belajar', 'Tugas belajar (semua)'], ['tb:Meninggalkan tugas', 'Tugas belajar – meninggalkan tugas'], ['tb:Tidak meninggalkan tugas', 'Tugas belajar – tidak meninggalkan tugas'], ['tbakhir', 'Tugas belajar berakhir ≤ 3 bulan / sudah lewat'], ['lain', 'Kedudukan lain (dari data impor)']],
     kgb: [['3', 'Jatuh tempo ≤ 3 bulan (termasuk terlewat)'], ['6', 'Jatuh tempo ≤ 6 bulan'], ['12', 'Jatuh tempo ≤ 12 bulan'], ['', 'Semua']],
     kp: [['ok', 'Memenuhi masa 4 tahun pada periode berikut'], ['nogol', 'TMT golongan belum diisi'], ['', 'Semua PNS']],
     slks: [['ok', 'Memenuhi syarat & belum menerima'], ['10', 'X tahun'], ['20', 'XX tahun'], ['30', 'XXX tahun'], ['', 'Semua PNS']],
@@ -1001,6 +1002,14 @@
     });
     var rows = d.rows.filter(match);
     if (P === 'profil') return rows.filter(function (r) { return !f || (f === 'kurang' ? !isLengkap(r) : !r.lengkap[f]); });
+    if (P === 'kedudukan') return rows.filter(function (r) {
+      if (!f) return true;
+      if (f.indexOf('tb:') === 0) return r.kedBase === 'Tugas Belajar' && r.tubel_kategori === f.slice(3);
+      if (f === 'tbakhir') return r.kedBase === 'Tugas Belajar' && r.tubelDays != null && r.tubelDays <= 92;
+      if (f === 'lain') return ['Aktif', 'BKO di Tempat Lain', 'Tugas Belajar', ''].indexOf(r.kedBase) < 0;
+      if (f === 'Aktif') return r.kedBase === 'Aktif' || !r.kedBase;
+      return r.kedBase === f;
+    }).sort(function (a, b) { return (a.kedBase === 'Aktif') - (b.kedBase === 'Aktif'); });
     if (P === 'jabatan') return rows.filter(function (r) {
       if (f === 'notmt') return !r.tmt_jabatan;
       if (f === 'nokelas') return !r.kelas_jabatan;
@@ -1017,7 +1026,7 @@
 
   function renderLayanan() {
     var d = S.lay; if (!d) return;
-    $('layAsOf').textContent = 'Pemutakhiran jabatan, pendidikan, KP, KGB, dan Satyalancana Karya Satya · dihitung per ' + d.asOf;
+    $('layAsOf').textContent = 'Pemutakhiran kedudukan, jabatan, pendidikan, KP, KGB, dan Satyalancana Karya Satya · dihitung per ' + d.asOf;
     var rows = d.rows;
     var tile = function (label, val, sub, cls) { return h('div', { class: 'kpi' }, h('div', { class: 'k-label', text: label }), h('div', { class: 'k-val', text: val }), h('div', { class: 'k-sub ' + (cls || ''), text: sub || '' })); };
     var lengkap = rows.filter(isLengkap).length;
@@ -1031,13 +1040,19 @@
       tile('KGB ≤ 3 bulan', fmt(kgb3), kgbLewat ? '⚠ ' + kgbLewat + ' sudah lewat jatuh tempo' : 'termasuk yang terlewat', kgbLewat ? 'status-warn' : ''),
       tile('KP periode ' + d.periodeKp, fmt(kp), 'masa 4 tahun dalam golongan'),
       tile('Satyalancana', fmt(sl), 'memenuhi masa kerja & belum menerima'),
-      tile('Usulan aktif', fmt(aktif), 'diajukan / diproses')
+      tile('Usulan aktif', fmt(aktif), 'diajukan / diproses'),
+      (function () {
+        var tb = rows.filter(function (r) { return r.kedBase === 'Tugas Belajar'; }), bko = rows.filter(function (r) { return r.kedBase === 'BKO di Tempat Lain'; }).length;
+        var akhir = tb.filter(function (r) { return r.tubelDays != null && r.tubelDays <= 92; }).length;
+        return tile('Tugas belajar / BKO', tb.length + ' / ' + bko, akhir ? '⚠ ' + akhir + ' tubel berakhir ≤ 3 bln / lewat' : 'tidak aktif di unit', akhir ? 'status-warn' : '');
+      })()
     ]);
 
     var P = S.layPanel, list = layRows(), t = clear($('tblLay'));
     show($('btnLayExport'), P !== 'profil');
     var notes = {
       profil: 'Data hasil pemutakhiran disimpan terpisah dan diutamakan atas data impor, sehingga tetap ada walaupun data pegawai diimpor ulang.',
+      kedudukan: 'Status kedudukan hasil pemutakhiran diutamakan atas data impor dan langsung dipakai di Dashboard (grafik & filter Kedudukan) serta daftar nama di Peta Jabatan. Tugas belajar dirinci: meninggalkan tugas / tidak meninggalkan tugas.',
       jabatan: 'Nama jabatan, kelas jabatan, dan TMT jabatan hasil pemutakhiran diutamakan atas data impor dan langsung dipakai di Dashboard & Peta Jabatan. Kelas peta = Kepmen 181/M/KEP/2026 beserta pembaruan formasi.',
       kgb: 'KGB berikutnya = TMT KGB terakhir + 2 tahun. Bila TMT KGB belum diisi, tanggal diperkirakan dari TMT CPNS (bertanda "perkiraan") — mutakhirkan agar akurat.',
       kp: 'KP reguler periode ' + d.periodeKp + ': PNS dengan masa dalam golongan ≥ 4 tahun. Belum memperhitungkan ijazah, SKP, atau batas golongan jabatan.',
@@ -1060,6 +1075,22 @@
           h('td', {}, [10, 20, 30].filter(function (n) { return r['slks' + n]; }).map(function (n) { return h('span', { class: 'slks-b', text: roman(n), title: r['slks' + n] }); })),
           h('td', {}, h('span', { class: 'chk' }, [['Pend.', L.pendidikan], ['TMT Gol', L.tmt_gol], ['KGB', L.tmt_kgb], ['SLKS', L.slks], ['Jab.', L.jabatan]].map(function (x) { return h('span', { class: x[1] ? 'y' : 'n', text: (x[1] ? '✓ ' : '✗ ') + x[0] }); }))),
           h('td', {}, btn('Mutakhirkan', function () { profilForm(r); }, 'primary'))));
+      });
+    } else if (P === 'kedudukan') {
+      head(['Nama', 'NIP', 'Kedudukan', 'Keterangan', 'Jangka waktu', 'Nomor SK', '']);
+      empty(7);
+      list.forEach(function (r) {
+        var ket = r.kedBase === 'BKO di Tempat Lain' ? r.bko_tempat : r.kedBase === 'Tugas Belajar' ? (r.tubel_kategori || 'kategori belum diisi') : '';
+        var jw = null;
+        if (r.kedBase === 'Tugas Belajar' && r.tubel_selesai) {
+          var st = r.tubelDays < 0 ? h('span', { class: 'st kurang', text: '⚠ Berakhir ' + (-r.tubelDays) + ' hari lalu' }) : r.tubelDays <= 92 ? h('span', { class: 'st lebih', text: r.tubelDays + ' hari lagi' }) : h('span', { class: 'st pas', text: Math.round(r.tubelDays / 30.5) + ' bulan lagi' });
+          jw = [h('div', { text: (r.tubel_mulai || '?') + ' s.d. ' + r.tubel_selesai }), st];
+        }
+        var badge = r.kedBase === 'Aktif' || !r.kedBase ? 'pas' : r.kedBase === 'Tugas Belajar' ? 'lebih' : 'kurang';
+        body.appendChild(h('tr', {}, h('td', {}, h('b', { text: r.nama }), r.kedUpdated ? h('span', { class: 'upd-badge', text: 'dimutakhirkan' }) : null, h('div', { class: 'unit-split', text: r.jabatan })),
+          h('td', { text: r.nip }), h('td', {}, h('span', { class: 'st ' + badge, text: r.kedBase || 'Aktif' })), h('td', { text: ket || '—' }),
+          h('td', {}, jw || '—'), h('td', { text: (r.kedBase === 'Tugas Belajar' ? r.no_sk_tubel : r.kedBase === 'BKO di Tempat Lain' ? r.no_sk_bko : '') || '—' }),
+          h('td', {}, btn('Mutakhirkan', function () { profilForm(r, 'kedudukan'); }, 'primary'))));
       });
     } else if (P === 'jabatan') {
       head(['Nama', 'NIP', 'Jenis', 'Nama jabatan', 'Kelas', 'TMT jabatan', 'No. SK jabatan', '']);
@@ -1139,12 +1170,25 @@
   function profilForm(r, fokus) {
     var inp = function (v, o) { return h('input', Object.assign({ value: v || '' }, o || {})); };
     var jl = (S.lay && S.lay.jabatanList) || [];
-    var kelasOf = function (n) { var k = String(n || '').trim().toLowerCase(); for (var i = 0; i < jl.length; i++) if (jl[i].nama.toLowerCase() === k) return jl[i].kelas; return ''; };
+    var kelasOf = function (n) { var k = String(n || '').trim().toLowerCase(); for (var i = 0; i < jl.length; i++) if (jl[i].nama.toLowerCase() === k) return jl[i].peta ? jl[i].kelas : ''; return ''; };
     var dlId = 'jabList' + Date.now();
-    var dl = h('datalist', { id: dlId }, jl.map(function (j) { return h('option', { value: j.nama, label: j.kelas ? 'kelas ' + j.kelas : '' }); }));
+    var dl = h('datalist', { id: dlId }, jl.map(function (j) { return h('option', { value: j.nama, label: j.peta ? 'peta jabatan · kelas ' + j.kelas : 'di luar peta jabatan' }); }));
     var fj = { jabatan: inp(r.jabatan, { maxlength: 150, list: dlId, placeholder: 'ketik untuk memilih dari peta jabatan' }),
       kelas_jabatan: inp(r.kelas_jabatan, { type: 'number', min: 1, max: 17, inputmode: 'numeric' }),
       tmt_jabatan: inp(r.tmt_jabatan, { type: 'date' }), no_sk_jabatan: inp(r.no_sk_jabatan, { maxlength: 80 }) };
+    var ked = h('select', {}, h('option', { value: '', text: 'Ikuti data impor' + (r.kedudukan && !r.kedUpdated ? ' (' + r.kedudukan + ')' : '') }),
+      ['Aktif', 'BKO di Tempat Lain', 'Tugas Belajar'].map(function (x) { return h('option', { value: x, text: x }); }));
+    ked.value = r.kedUpdated ? r.kedBase : '';
+    var tkat = h('select', {}, h('option', { value: '', text: '— pilih —' }), ['Meninggalkan tugas', 'Tidak meninggalkan tugas'].map(function (x) { return h('option', { value: x, text: x }); }));
+    tkat.value = r.tubel_kategori || '';
+    var fk = { bko_tempat: inp(r.bko_tempat, { maxlength: 150, placeholder: 'unit / instansi tempat BKO' }), no_sk_bko: inp(r.no_sk_bko, { maxlength: 80 }),
+      tubel_mulai: inp(r.tubel_mulai, { type: 'date' }), tubel_selesai: inp(r.tubel_selesai, { type: 'date' }), no_sk_tubel: inp(r.no_sk_tubel, { maxlength: 80 }) };
+    var full = { style: 'grid-column:1/-1' };
+    var bkoBox = h('div', { class: 'form-2 sub', style: 'grid-column:1/-1' }, h('label', full, 'Ditugaskan (BKO) di', fk.bko_tempat), h('label', full, 'Nomor SK / surat BKO', fk.no_sk_bko));
+    var tbBox = h('div', { class: 'form-2 sub', style: 'grid-column:1/-1' }, h('label', full, 'Kategori tugas belajar', tkat),
+      h('label', {}, 'Mulai', fk.tubel_mulai), h('label', {}, 'Selesai', fk.tubel_selesai), h('label', full, 'Nomor SK tugas belajar', fk.no_sk_tubel));
+    var syncKed = function () { show(bkoBox, ked.value === 'BKO di Tempat Lain'); show(tbBox, ked.value === 'Tugas Belajar'); };
+    ked.addEventListener('change', syncKed); syncKed();
     var jabHint = h('div', { class: 'hint', style: 'grid-column:1/-1;margin-top:-6px' });
     var cekKelas = function () {
       var kp = kelasOf(fj.jabatan.value), kv = fj.kelas_jabatan.value.trim();
@@ -1165,6 +1209,7 @@
     var err = h('div', { class: 'msg err hidden' });
     openModal([h('h3', { text: 'Pemutakhiran data layanan' }), h('p', { class: 'hint', text: r.nama + ' · ' + r.nip + ' · ' + r.jabatan }),
       h('div', { class: 'form-2' }, dl,
+        h('h4', { text: 'Status kedudukan' }), h('label', full, 'Kedudukan', ked), bkoBox, tbBox,
         h('h4', { text: 'Jabatan' }), h('label', { style: 'grid-column:1/-1' }, 'Nama jabatan', fj.jabatan), h('label', {}, 'Kelas jabatan', fj.kelas_jabatan), h('label', {}, 'TMT jabatan', fj.tmt_jabatan), jabHint,
         h('label', { style: 'grid-column:1/-1' }, 'Nomor SK jabatan / pelantikan', fj.no_sk_jabatan),
         h('h4', { text: 'Pendidikan terakhir' }), h('label', {}, 'Jenjang', pend), h('label', {}, 'Tahun lulus', f.tahun_lulus), h('label', { style: 'grid-column:1/-1' }, 'Jurusan / program studi', f.jurusan),
@@ -1176,6 +1221,7 @@
         h('button', { class: 'btn primary', text: 'Simpan', onclick: function () {
           var data = { pendidikan: pend.value }; Object.keys(f).forEach(function (k) { data[k] = f[k].value.trim(); });
           Object.keys(fj).forEach(function (k) { data[k] = fj[k].value.trim(); });
+          data.kedudukan = ked.value; data.tubel_kategori = tkat.value; Object.keys(fk).forEach(function (k) { data[k] = fk[k].value.trim(); });
           if (data.jabatan === r.jabatan && !r.jabUpdated) data.jabatan = ''; // tidak diubah: tetap ikuti data impor
           loading(true);
           withToken('apiSaveProfil', r.id, data).then(function () { closeModal(); toast('Data ' + r.nama + ' dimutakhirkan.'); loadLayanan(); })
@@ -1183,12 +1229,14 @@
         } }))]);
     $('modalCard').classList.add('wide');
     if (fokus === 'jabatan') fj.jabatan.focus();
+    if (fokus === 'kedudukan') ked.focus();
   }
 
   function exportLayanan() {
     var P = S.layPanel, list = layRows();
     if (!list.length) return toast('Tidak ada data untuk diunduh.');
     var map = {
+      kedudukan: { name: 'Nominatif_Kedudukan', cols: [['No', null], ['Nama', 'nama'], ['NIP', 'nip'], ['Jabatan', 'jabatan'], ['Kedudukan', 'kedBase'], ['Kategori tugas belajar', 'tubel_kategori'], ['Mulai', 'tubel_mulai'], ['Selesai', 'tubel_selesai'], ['Nomor SK tugas belajar', 'no_sk_tubel'], ['Tempat BKO', 'bko_tempat'], ['Nomor SK BKO', 'no_sk_bko']] },
       jabatan: { name: 'Nominatif_Jabatan', cols: [['No', null], ['Nama', 'nama'], ['NIP', 'nip'], ['Jenis jabatan', 'jenis_jabatan'], ['Jabatan', 'jabatan'], ['Kelas jabatan', 'kelas_jabatan'], ['Kelas peta jabatan', 'kelasPeta'], ['TMT jabatan', 'tmt_jabatan'], ['No. SK jabatan', 'no_sk_jabatan']] },
       kgb: { name: 'Nominatif_KGB', cols: [['No', null], ['Nama', 'nama'], ['NIP', 'nip'], ['Golongan', 'golongan'], ['TMT KGB terakhir', 'tmt_kgb'], ['KGB berikutnya', 'kgbNext'], ['Keterangan', function (r) { return r.kgbEst ? 'perkiraan dari TMT CPNS' : ''; }]] },
       kp: { name: 'Nominatif_KP', cols: [['No', null], ['Nama', 'nama'], ['NIP', 'nip'], ['Jabatan', 'jabatan'], ['Golongan', 'golongan'], ['Naik ke', 'kpNaikKe'], ['TMT golongan', 'tmt_gol'], ['Pendidikan', 'pendidikan'], ['Periode', 'kpPeriode']] },
