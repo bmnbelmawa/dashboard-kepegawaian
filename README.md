@@ -58,6 +58,7 @@ Tab **Peta Jabatan** membandingkan kebutuhan (K) menurut Kepmen Diktisaintek Nom
 
 ## Layanan Kepegawaian
 Tab **Layanan Kepegawaian** (ADMIN/PENGELOLA) berisi:
+- **Jabatan & kelas**: nama jabatan (pilihan dari peta jabatan), kelas jabatan, TMT jabatan, dan nomor SK. Kelas yang sama dengan peta tidak disimpan agar tetap mengikuti peta; kelas berbeda ditandai. Hasilnya langsung dipakai di Dashboard dan Peta Jabatan.
 - **Pemutakhiran profil**: pendidikan terakhir, golongan & TMT golongan, TMT KGB terakhir, nomor SK, dan Satyalancana yang sudah diterima. Data disimpan di sheet `PROFIL_LAYANAN` per NIP, diutamakan atas data impor, dan tetap ada setelah impor ulang. Riwayat perubahan dicatat di `RIWAYAT_PROFIL`.
 - **KGB**: jatuh tempo 2 tahun sejak TMT KGB terakhir (diperkirakan dari TMT CPNS bila kosong).
 - **KP**: nominatif periode 1 April / 1 Oktober.
