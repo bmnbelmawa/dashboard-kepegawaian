@@ -178,5 +178,16 @@ label { display: flex; flex-direction: column; gap: 6px; font-weight: 600; font-
 .chip-btn.y { background: #e3f4e9; color: #0a7a33; } .chip-btn.n { background: #fdecec; color: #b3261e; }
 .chip-btn:hover, .chip-btn:focus-visible { border-color: currentColor; outline: none; }
 @media (min-width: 1200px) { #layKpis { grid-template-columns: repeat(7, minmax(0, 1fr)); } #layKpis .k-val { font-size: 24px; } }
+.opt-col { display: flex; flex-direction: column; gap: 6px; } .opt-col.row { flex-direction: row; flex-wrap: wrap; gap: 6px 18px; }
+.opt-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 6px 14px; }
+label.opt { display: inline-flex; align-items: center; gap: 6px; font-weight: 500; margin: 0; cursor: pointer; }
+label.opt input { width: auto; margin: 0; }
+#modalCard h4 { margin: 14px 0 6px; font-size: 13px; color: var(--navy-2); }
+@page nominatif { size: A4 landscape; margin: 10mm 8mm 12mm; }
+.rp-land { page: nominatif; }
+.rp-nom table { font-size: 6.8pt; table-layout: auto; }
+.rp-nom th, .rp-nom td { padding: 2px 3px; }
+.rp-nom th.grp { background: #d9e3f0; text-align: center; }
+.rp-nom td.upd { font-weight: 700; } .rp-nom td.nw { white-space: nowrap; }
 .form-2.sub { background: var(--bg); border-radius: 10px; padding: 10px 12px 0; margin: 0 0 8px; }
 .form-2.sub.hidden { display: none; }

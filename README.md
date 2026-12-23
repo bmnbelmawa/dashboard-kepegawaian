@@ -68,7 +68,8 @@ Tab **Layanan Kepegawaian** (ADMIN/PENGELOLA) berisi:
 - **KP**: nominatif periode 1 April / 1 Oktober.
 - **Satyalancana Karya Satya** X/XX/XXX tahun.
 - **Usulan & status** (`USULAN_LAYANAN`): Diajukan → Diproses → Selesai/Ditolak.
-- Unduh nominatif Excel. Setiap unduhan tercatat di log audit.
+- **Ekspor nominatif (Excel/PDF)**: data impor + hasil pemutakhiran, pilihan cakupan (semua ASN / panel & filter aktif / yang sudah dimutakhirkan), kelompok kolom, dan urutan. PDF A4 mendatar menandai nilai hasil pemutakhiran dengan *; Excel memuat kolom *Sumber data* dan lembar *Keterangan*.
+- Unduh nominatif Excel per panel. Setiap unduhan tercatat di log audit.
 
 Data pribadi (alamat, nomor HP, status pernikahan) sengaja tidak disimpan.
 

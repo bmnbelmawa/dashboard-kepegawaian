@@ -868,6 +868,14 @@ function apiGetLayanan(token) {
         jabatan: !!(r.jabatan && r.kelas_jabatan && r.tmt_jabatan) };
       return {
         id: pegId_(r.nip), nama: r.nama, nip: mask ? maskNip_(r.nip) : r.nip, status: r.status, golongan: r.golongan || '', jabatan: jabFull_(r),
+        jk: r.jk || '', unit: r.unit_kerja && r.unit_kerja !== UNKNOWN ? tidyJab_(r.unit_kerja) : '', tmt_cpns: r.tmt_cpns || '',
+        // kolom yang benar-benar berasal dari pemutakhiran (berbeda dari data impor, atau tidak ada di data impor)
+        upd: p ? PROFIL_EDIT.filter(function (f) {
+          if (!p[f]) return false;
+          if (OVR_FIELDS.indexOf(f) >= 0) return ovrKey_(f, p[f]) !== ovrKey_(f, (r._imp || {})[f]);
+          if (PROFIL_SECTIONS.kedudukan.indexOf(f) >= 0) return !!p.kedudukan && ovrKey_('kedudukan', p.kedudukan) !== ovrKey_('kedudukan', (r._imp || {}).kedudukan);
+          return true;
+        }) : [],
         pendidikan: r.pendidikan === UNKNOWN ? '' : r.pendidikan, jurusan: r.jurusan || '', tahun_lulus: p ? p.tahun_lulus : '',
         tmt_gol: r.tmt_gol || '', no_sk_kp: p ? p.no_sk_kp : '', tmt_kgb: p ? p.tmt_kgb : '', no_sk_kgb: p ? p.no_sk_kgb : '',
         jenis_jabatan: r.jenis_jabatan || '', kelas_jabatan: r.kelas_jabatan || '', kelasPeta: kp ? String(kp) : '', tmt_jabatan: r.tmt_jabatan || '',
