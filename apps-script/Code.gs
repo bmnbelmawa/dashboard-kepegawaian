@@ -96,6 +96,7 @@ var API_FUNCS = {
   apiDeleteFormasi: function (a) { return apiDeleteFormasi(a[0], a[1]); },
   apiGetLayanan: function (a) { return apiGetLayanan(a[0]); },
   apiSaveProfil: function (a) { return apiSaveProfil(a[0], a[1], a[2]); },
+  apiReviewProfil: function (a) { return apiReviewProfil(a[0], a[1], a[2], a[3]); },
   apiCreateUsulan: function (a) { return apiCreateUsulan(a[0], a[1], a[2], a[3], a[4]); },
   apiUpdateUsulan: function (a) { return apiUpdateUsulan(a[0], a[1], a[2], a[3]); }
 };
@@ -367,7 +368,9 @@ function apiImport(token, rows, fileName) {
     db_().getSheetByName(SH.IMPORTS).appendRow([new Date(), s.u, String(fileName || '').slice(0, 120), clean.length,
       c.PNS || 0, c.CPNS || 0, c.PPPK || 0, (c['Non-ASN'] || 0) + (c[UNKNOWN] || 0), g.L || 0, g.P || 0, warnings.slice(0, 5).join('; ')]);
     audit_(s.u, 'IMPOR_DATA', clean.length + ' baris dari ' + String(fileName || '-').slice(0, 80));
-    return { imported: clean.length, warnings: warnings.slice(0, 50) };
+    var konflik = 0;
+    try { readRecords_().forEach(function (r) { if (r._konflik && r._konflik.length) konflik++; }); } catch (e) { konflik = 0; }
+    return { imported: clean.length, warnings: warnings.slice(0, 50), konflik: konflik };
   });
 }
 
@@ -477,7 +480,7 @@ function apiSetOtpPause(token, hours) {
       audit_(s.u, 'OTP_DIAKTIFKAN', 'OTP diaktifkan kembali');
       return { paused: false, until: '' };
     }
-    if (!(hrs >= 1 && hrs <= 72)) throw userErr_('Durasi 1–72 jam.');
+    if (!(hrs >= 1 && hrs <= 24)) throw userErr_('Durasi 1–24 jam.');
     var until = Date.now() + hrs * 3600000;
     props.setProperty('OTP_OFF_UNTIL', String(until));
     audit_(s.u, 'OTP_DINONAKTIFKAN', 'Selama ' + hrs + ' jam, sampai ' + fmtDateTime_(new Date(until)));
@@ -774,14 +777,14 @@ function apiGetPetaJabatan(token, basis) {
 var PROFIL_SHEET = 'PROFIL_LAYANAN';
 var PROFIL_FIELDS = ['nip', 'pendidikan', 'jurusan', 'tahun_lulus', 'golongan', 'tmt_gol', 'no_sk_kp', 'tmt_kgb', 'no_sk_kgb',
   'slks10', 'slks20', 'slks30', 'diubah_oleh', 'waktu', 'jabatan', 'kelas_jabatan', 'tmt_jabatan', 'no_sk_jabatan',
-  'kedudukan', 'bko_tempat', 'no_sk_bko', 'tubel_kategori', 'tubel_mulai', 'tubel_selesai', 'no_sk_tubel'];
+  'kedudukan', 'bko_tempat', 'no_sk_bko', 'tubel_kategori', 'tubel_mulai', 'tubel_selesai', 'no_sk_tubel', 'impor_snapshot'];
 var KED_LIST = ['Aktif', 'BKO di Tempat Lain', 'Tugas Belajar'];
 var TUBEL_KAT = ['Meninggalkan tugas', 'Tidak meninggalkan tugas'];
 /** Kedudukan tampilan: tugas belajar dirinci per kategori. */
 function kedTampil_(ked, kat) { return ked === 'Tugas Belajar' && kat ? 'Tugas Belajar (' + kat.toLowerCase() + ')' : ked; }
 function kedBase_(k) { k = String(k || ''); return /^Tugas Belajar/.test(k) ? 'Tugas Belajar' : /^BKO/.test(k) ? 'BKO di Tempat Lain' : k; }
 // Kolom yang bisa dimutakhirkan (kolom jabatan ditambahkan di belakang agar baris lama tetap terbaca)
-var PROFIL_EDIT = PROFIL_FIELDS.filter(function (f) { return ['nip', 'diubah_oleh', 'waktu'].indexOf(f) < 0; });
+var PROFIL_EDIT = PROFIL_FIELDS.filter(function (f) { return ['nip', 'diubah_oleh', 'waktu', 'impor_snapshot'].indexOf(f) < 0; });
 var USULAN_SHEET = 'USULAN_LAYANAN';
 var USULAN_FIELDS = ['id', 'jenis', 'nip', 'nama', 'detail', 'target', 'status', 'catatan', 'dibuat_oleh', 'dibuat', 'diubah_oleh', 'diubah'];
 var RIWAYAT_SHEET = 'RIWAYAT_PROFIL';
@@ -868,6 +871,9 @@ function apiGetLayanan(token) {
         tmt_gol: r.tmt_gol || '', no_sk_kp: p ? p.no_sk_kp : '', tmt_kgb: p ? p.tmt_kgb : '', no_sk_kgb: p ? p.no_sk_kgb : '',
         jenis_jabatan: r.jenis_jabatan || '', kelas_jabatan: r.kelas_jabatan || '', kelasPeta: kp ? String(kp) : '', tmt_jabatan: r.tmt_jabatan || '',
         no_sk_jabatan: p ? p.no_sk_jabatan : '',
+        konflik: (r._konflik || []).map(function (f) { return { f: f, label: OVR_LABEL[f], impor: String(r._imp[f] || ''), profil: String(p[f] || '') }; }),
+        usia: d.usia, bup: d.bup, tmtPensiun: pns && d.tmtPensiun ? fmtDate_(d.tmtPensiun) : '', tmtPensiunIso: pns && d.tmtPensiun ? isoDate_(d.tmtPensiun) : '',
+        pensiunDays: pns && d.tmtPensiun ? Math.round((d.tmtPensiun - now) / 86400000) : null,
         kedudukan: r.kedudukan || '', kedBase: kedBase_(r.kedudukan), kedUpdated: !!(p && p.kedudukan),
         bko_tempat: p ? p.bko_tempat : '', no_sk_bko: p ? p.no_sk_bko : '', tubel_kategori: p ? p.tubel_kategori : '',
         tubel_mulai: p ? p.tubel_mulai : '', tubel_selesai: p ? p.tubel_selesai : '', no_sk_tubel: p ? p.no_sk_tubel : '',
@@ -899,63 +905,144 @@ function findNipById_(id) {
   return null;
 }
 
+/** Bagian form pemutakhiran → kolom yang disimpan. Penyimpanan bersifat parsial per bagian. */
+var PROFIL_SECTIONS = {
+  kedudukan: ['kedudukan', 'bko_tempat', 'no_sk_bko', 'tubel_kategori', 'tubel_mulai', 'tubel_selesai', 'no_sk_tubel'],
+  jabatan: ['jabatan', 'kelas_jabatan', 'tmt_jabatan', 'no_sk_jabatan'],
+  pendidikan: ['pendidikan', 'jurusan', 'tahun_lulus'],
+  kp: ['golongan', 'tmt_gol', 'no_sk_kp'],
+  kgb: ['tmt_kgb', 'no_sk_kgb'],
+  slks: ['slks10', 'slks20', 'slks30']
+};
+/** Kolom yang menimpa data impor (dipantau bila data impor berubah setelah dimutakhirkan). */
+var OVR_FIELDS = ['kedudukan', 'jabatan', 'kelas_jabatan', 'tmt_jabatan', 'pendidikan', 'jurusan', 'golongan', 'tmt_gol'];
+var OVR_LABEL = { kedudukan: 'Kedudukan', jabatan: 'Nama jabatan', kelas_jabatan: 'Kelas jabatan', tmt_jabatan: 'TMT jabatan',
+  pendidikan: 'Pendidikan', jurusan: 'Jurusan', golongan: 'Golongan', tmt_gol: 'TMT golongan' };
+function ovrKey_(f, v) {
+  v = String(v == null ? '' : v).trim();
+  if (f === 'jabatan') return jabKey_(intiJabatan_(v));
+  if (f === 'kedudukan') return kedBase_(v);
+  return v.toUpperCase();
+}
+function parseSnap_(t) { try { return t ? JSON.parse(t) : null; } catch (e) { return null; } }
+/** Daftar kolom yang data impornya berubah sejak dimutakhirkan dan kini berbeda dengan hasil pemutakhiran. */
+function konflikProfil_(pf, imp) {
+  var snap = parseSnap_(pf && pf.impor_snapshot);
+  if (!snap) return [];
+  return OVR_FIELDS.filter(function (f) {
+    if (!pf[f] || !imp[f]) return false;
+    var ki = ovrKey_(f, imp[f]);
+    return ki !== ovrKey_(f, snap[f]) && ki !== ovrKey_(f, pf[f]);
+  });
+}
+
+/** Tulis satu baris PROFIL_LAYANAN (nilai lengkap) + catat riwayat perubahan. Dipanggil di dalam lock. */
+function writeProfil_(r, next, user) {
+  var sh = layananSheet_(PROFIL_SHEET, PROFIL_FIELDS);
+  if (sh.getLastColumn() < PROFIL_FIELDS.length) sh.getRange(1, 1, 1, PROFIL_FIELDS.length).setValues([PROFIL_FIELDS]).setFontWeight('bold');
+  sh.getRange('A:M').setNumberFormat('@'); sh.getRange('O:Z').setNumberFormat('@');
+  var old = getProfilMap_()[r.nip] || {};
+  var row = PROFIL_FIELDS.map(function (f) { return f === 'nip' ? r.nip : f === 'diubah_oleh' ? user : f === 'waktu' ? new Date() : (next[f] == null ? '' : String(next[f])); });
+  if (old._row) sh.getRange(old._row, 1, 1, row.length).setValues([row]); else sh.appendRow(row);
+  var rw = layananSheet_(RIWAYAT_SHEET, ['waktu', 'oleh', 'pegawai', 'kolom', 'lama', 'baru']);
+  var n = 0;
+  PROFIL_EDIT.forEach(function (f) {
+    var a = String(old[f] == null ? '' : old[f]), b = String(next[f] == null ? '' : next[f]);
+    if (a !== b) { rw.appendRow([new Date(), user, pegId_(r.nip), f, a, b]); n++; }
+  });
+  return n;
+}
+
 function apiSaveProfil(token, id, data) {
   return guard_(token, ['ADMIN', 'PENGELOLA'], function (s) {
     var r = findNipById_(String(id || ''));
     if (!r) throw userErr_('Pegawai tidak ditemukan. Muat ulang halaman.');
     data = data || {};
-    var clean = {
-      pendidikan: data.pendidikan ? normPend_(String(data.pendidikan)) : '', jurusan: String(data.jurusan || '').slice(0, 100),
-      tahun_lulus: String(data.tahun_lulus || '').replace(/\D/g, '').slice(0, 4),
-      golongan: data.golongan ? normGol_(String(data.golongan), r.status) : '', tmt_gol: normDate_(String(data.tmt_gol || '')),
-      no_sk_kp: String(data.no_sk_kp || '').slice(0, 80), tmt_kgb: normDate_(String(data.tmt_kgb || '')), no_sk_kgb: String(data.no_sk_kgb || '').slice(0, 80),
-      slks10: String(data.slks10 || '').slice(0, 60), slks20: String(data.slks20 || '').slice(0, 60), slks30: String(data.slks30 || '').slice(0, 60),
-      jabatan: tidyJab_(String(data.jabatan || '').replace(/[\u0000-\u001f]/g, '')).slice(0, 150),
-      kelas_jabatan: String(data.kelas_jabatan || '').replace(/\D/g, '').slice(0, 2),
-      tmt_jabatan: normDate_(String(data.tmt_jabatan || '')), no_sk_jabatan: String(data.no_sk_jabatan || '').slice(0, 80)
-    };
-    clean.kedudukan = String(data.kedudukan || '');
-    if (clean.kedudukan && KED_LIST.indexOf(clean.kedudukan) < 0) throw userErr_('Status kedudukan tidak valid.');
-    clean.bko_tempat = ''; clean.no_sk_bko = ''; clean.tubel_kategori = ''; clean.tubel_mulai = ''; clean.tubel_selesai = ''; clean.no_sk_tubel = '';
-    if (clean.kedudukan === 'BKO di Tempat Lain') {
-      clean.bko_tempat = String(data.bko_tempat || '').replace(/[\u0000-\u001f]/g, '').trim().slice(0, 150);
-      clean.no_sk_bko = String(data.no_sk_bko || '').slice(0, 80);
-      if (!clean.bko_tempat) throw userErr_('Isi unit/instansi tempat BKO.');
+    var has = function (f) { return Object.prototype.hasOwnProperty.call(data, f); };
+    var str = function (f, n) { return String(data[f] == null ? '' : data[f]).replace(/[\u0000-\u001f]/g, '').trim().slice(0, n); };
+    var sections = Object.keys(PROFIL_SECTIONS).filter(function (k) { return PROFIL_SECTIONS[k].some(has); });
+    if (!sections.length) throw userErr_('Tidak ada data yang disimpan.');
+    var c = {};
+    if (sections.indexOf('pendidikan') >= 0) {
+      c.pendidikan = data.pendidikan ? normPend_(String(data.pendidikan)) : '';
+      c.jurusan = str('jurusan', 100); c.tahun_lulus = str('tahun_lulus', 10).replace(/\D/g, '').slice(0, 4);
+      if (c.pendidikan === UNKNOWN) throw userErr_('Jenjang pendidikan tidak dikenali (contoh: SMA, D3, S1, S2, S3).');
+      if (c.tahun_lulus && (Number(c.tahun_lulus) < 1950 || Number(c.tahun_lulus) > new Date().getFullYear())) throw userErr_('Tahun lulus tidak valid.');
     }
-    if (clean.kedudukan === 'Tugas Belajar') {
-      clean.tubel_kategori = String(data.tubel_kategori || '');
-      if (TUBEL_KAT.indexOf(clean.tubel_kategori) < 0) throw userErr_('Pilih kategori tugas belajar: meninggalkan tugas atau tidak meninggalkan tugas.');
-      clean.tubel_mulai = normDate_(String(data.tubel_mulai || '')); clean.tubel_selesai = normDate_(String(data.tubel_selesai || ''));
-      if (!clean.tubel_mulai || !clean.tubel_selesai) throw userErr_('Isi jangka waktu tugas belajar (tanggal mulai dan selesai).');
-      if (parseIso_(clean.tubel_selesai) <= parseIso_(clean.tubel_mulai)) throw userErr_('Tanggal selesai tugas belajar harus setelah tanggal mulai.');
-      clean.no_sk_tubel = String(data.no_sk_tubel || '').slice(0, 80);
+    if (sections.indexOf('kp') >= 0) {
+      c.golongan = data.golongan ? normGol_(String(data.golongan), r.status) : '';
+      c.tmt_gol = normDate_(str('tmt_gol', 30)); c.no_sk_kp = str('no_sk_kp', 80);
+      if (data.golongan && !c.golongan) throw userErr_('Golongan tidak dikenali (contoh: III/b).');
+      if (data.tmt_gol && !c.tmt_gol) throw userErr_('Format TMT golongan tidak valid.');
     }
-    // Kelas yang sama dengan peta jabatan tidak disimpan, agar tetap mengikuti peta bila formasi/kelas diperbarui
-    var kpeta = kelasResmi_()[jabKey_(intiJabatan_(clean.jabatan || r.jabatan))];
-    if (kpeta && String(kpeta) === clean.kelas_jabatan) clean.kelas_jabatan = '';
-    if (clean.kelas_jabatan && (Number(clean.kelas_jabatan) < 1 || Number(clean.kelas_jabatan) > 17)) throw userErr_('Kelas jabatan harus angka 1–17.');
-    if (data.tmt_jabatan && !clean.tmt_jabatan) throw userErr_('Format TMT jabatan tidak valid.');
-    if (clean.tmt_jabatan && parseIso_(clean.tmt_jabatan) > new Date()) throw userErr_('TMT jabatan tidak boleh di masa depan.');
-    if (clean.pendidikan === UNKNOWN) throw userErr_('Jenjang pendidikan tidak dikenali (contoh: SMA, D3, S1, S2, S3).');
-    if (data.golongan && !clean.golongan) throw userErr_('Golongan tidak dikenali (contoh: III/b).');
-    if (data.tmt_gol && !clean.tmt_gol) throw userErr_('Format TMT golongan tidak valid.');
-    if (data.tmt_kgb && !clean.tmt_kgb) throw userErr_('Format TMT KGB tidak valid.');
-    if (clean.tahun_lulus && (Number(clean.tahun_lulus) < 1950 || Number(clean.tahun_lulus) > new Date().getFullYear())) throw userErr_('Tahun lulus tidak valid.');
+    if (sections.indexOf('kgb') >= 0) {
+      c.tmt_kgb = normDate_(str('tmt_kgb', 30)); c.no_sk_kgb = str('no_sk_kgb', 80);
+      if (data.tmt_kgb && !c.tmt_kgb) throw userErr_('Format TMT KGB tidak valid.');
+    }
+    if (sections.indexOf('slks') >= 0) { c.slks10 = str('slks10', 60); c.slks20 = str('slks20', 60); c.slks30 = str('slks30', 60); }
+    if (sections.indexOf('jabatan') >= 0) {
+      c.jabatan = tidyJab_(str('jabatan', 150)).slice(0, 150);
+      c.kelas_jabatan = str('kelas_jabatan', 5).replace(/\D/g, '').slice(0, 2);
+      c.tmt_jabatan = normDate_(str('tmt_jabatan', 30)); c.no_sk_jabatan = str('no_sk_jabatan', 80);
+      if (c.kelas_jabatan && (Number(c.kelas_jabatan) < 1 || Number(c.kelas_jabatan) > 17)) throw userErr_('Kelas jabatan harus angka 1–17.');
+      if (data.tmt_jabatan && !c.tmt_jabatan) throw userErr_('Format TMT jabatan tidak valid.');
+      if (c.tmt_jabatan && parseIso_(c.tmt_jabatan) > new Date()) throw userErr_('TMT jabatan tidak boleh di masa depan.');
+      // Kelas yang sama dengan peta jabatan tidak disimpan, agar tetap mengikuti peta bila formasi/kelas diperbarui
+      var kpeta = kelasResmi_()[jabKey_(intiJabatan_(c.jabatan || r.jabatan))];
+      if (kpeta && String(kpeta) === c.kelas_jabatan) c.kelas_jabatan = '';
+    }
+    if (sections.indexOf('kedudukan') >= 0) {
+      c.kedudukan = str('kedudukan', 40);
+      if (c.kedudukan && KED_LIST.indexOf(c.kedudukan) < 0) throw userErr_('Status kedudukan tidak valid.');
+      c.bko_tempat = ''; c.no_sk_bko = ''; c.tubel_kategori = ''; c.tubel_mulai = ''; c.tubel_selesai = ''; c.no_sk_tubel = '';
+      if (c.kedudukan === 'BKO di Tempat Lain') {
+        c.bko_tempat = str('bko_tempat', 150); c.no_sk_bko = str('no_sk_bko', 80);
+        if (!c.bko_tempat) throw userErr_('Isi unit/instansi tempat BKO.');
+      }
+      if (c.kedudukan === 'Tugas Belajar') {
+        c.tubel_kategori = str('tubel_kategori', 40);
+        if (TUBEL_KAT.indexOf(c.tubel_kategori) < 0) throw userErr_('Pilih kategori tugas belajar: meninggalkan tugas atau tidak meninggalkan tugas.');
+        c.tubel_mulai = normDate_(str('tubel_mulai', 30)); c.tubel_selesai = normDate_(str('tubel_selesai', 30));
+        if (!c.tubel_mulai || !c.tubel_selesai) throw userErr_('Isi jangka waktu tugas belajar (tanggal mulai dan selesai).');
+        if (parseIso_(c.tubel_selesai) <= parseIso_(c.tubel_mulai)) throw userErr_('Tanggal selesai tugas belajar harus setelah tanggal mulai.');
+        c.no_sk_tubel = str('no_sk_tubel', 80);
+      }
+    }
     var lock = LockService.getScriptLock(); lock.waitLock(20000);
     try {
-      var sh = layananSheet_(PROFIL_SHEET, PROFIL_FIELDS);
-      if (sh.getLastColumn() < PROFIL_FIELDS.length) sh.getRange(1, 1, 1, PROFIL_FIELDS.length).setValues([PROFIL_FIELDS]).setFontWeight('bold');
-      sh.getRange('A:M').setNumberFormat('@'); sh.getRange('O:Y').setNumberFormat('@');
-      var prof = getProfilMap_(), old = prof[r.nip] || {};
-      var row = PROFIL_FIELDS.map(function (f) { return f === 'nip' ? r.nip : f === 'diubah_oleh' ? s.u : f === 'waktu' ? new Date() : clean[f]; });
-      if (old._row) sh.getRange(old._row, 1, 1, row.length).setValues([row]); else sh.appendRow(row);
-      var rw = layananSheet_(RIWAYAT_SHEET, ['waktu', 'oleh', 'pegawai', 'kolom', 'lama', 'baru']);
-      PROFIL_EDIT.forEach(function (f) {
-        var a = String(old[f] == null ? '' : old[f]), b = String(clean[f]);
-        if (a !== b) rw.appendRow([new Date(), s.u, pegId_(r.nip), f, a, b]);
-      });
+      var old = getProfilMap_()[r.nip] || {}, next = {};
+      PROFIL_EDIT.forEach(function (f) { next[f] = old[f] || ''; });
+      sections.forEach(function (k) { PROFIL_SECTIONS[k].forEach(function (f) { next[f] = c[f] == null ? '' : c[f]; }); });
+      next.impor_snapshot = JSON.stringify(r._imp || {}); // data impor saat ini, pembanding bila impor berikutnya berubah
+      writeProfil_(r, next, s.u);
     } finally { lock.releaseLock(); }
-    audit_(s.u, 'MUTAKHIRKAN_PROFIL', 'Pegawai ' + pegId_(r.nip).slice(0, 8));
+    audit_(s.u, 'MUTAKHIRKAN_PROFIL', 'Pegawai ' + pegId_(r.nip).slice(0, 8) + ' · ' + sections.join(', '));
+    return true;
+  });
+}
+
+/** Tinjau perbedaan data impor: 'kembalikan' kolom tertentu ke data impor, atau 'tetap' memakai hasil pemutakhiran. */
+function apiReviewProfil(token, id, action, fields) {
+  return guard_(token, ['ADMIN', 'PENGELOLA'], function (s) {
+    var r = findNipById_(String(id || ''));
+    if (!r) throw userErr_('Pegawai tidak ditemukan. Muat ulang halaman.');
+    if (action !== 'kembalikan' && action !== 'tetap') throw userErr_('Aksi tidak valid.');
+    fields = (fields || []).filter(function (f) { return OVR_FIELDS.indexOf(f) >= 0; });
+    if (action === 'kembalikan' && !fields.length) throw userErr_('Pilih kolom yang dikembalikan ke data impor.');
+    var lock = LockService.getScriptLock(); lock.waitLock(20000);
+    try {
+      var old = getProfilMap_()[r.nip];
+      if (!old) throw userErr_('Pegawai ini belum pernah dimutakhirkan.');
+      var next = {};
+      PROFIL_EDIT.forEach(function (f) { next[f] = old[f] || ''; });
+      if (action === 'kembalikan') fields.forEach(function (f) {
+        next[f] = '';
+        if (f === 'kedudukan') PROFIL_SECTIONS.kedudukan.forEach(function (k) { next[k] = ''; });
+      });
+      next.impor_snapshot = JSON.stringify(r._imp || {});
+      writeProfil_(r, next, s.u);
+    } finally { lock.releaseLock(); }
+    audit_(s.u, action === 'kembalikan' ? 'KEMBALI_KE_DATA_IMPOR' : 'TETAP_DATA_PEMUTAKHIRAN', 'Pegawai ' + pegId_(r.nip).slice(0, 8) + (fields.length ? ' · ' + fields.join(', ') : ''));
     return true;
   });
 }
@@ -978,7 +1065,7 @@ function getUsulan_(mask) {
 
 function apiCreateUsulan(token, id, jenis, detail, target) {
   return guard_(token, ['ADMIN', 'PENGELOLA'], function (s) {
-    if (['KGB', 'KP', 'Satyalancana', 'Pendidikan'].indexOf(jenis) < 0) throw userErr_('Jenis layanan tidak valid.');
+    if (['KGB', 'KP', 'Satyalancana', 'Pensiun'].indexOf(jenis) < 0) throw userErr_('Jenis layanan tidak valid.');
     var r = findNipById_(String(id || ''));
     if (!r) throw userErr_('Pegawai tidak ditemukan.');
     var sh = layananSheet_(USULAN_SHEET, USULAN_FIELDS);
@@ -1587,6 +1674,8 @@ function readRecords_() {
     }
     // Data hasil pemutakhiran layanan (diverifikasi TU) diutamakan atas data impor
     var pf = o.nip && PROF[o.nip];
+    o._imp = {}; OVR_FIELDS.forEach(function (f) { o._imp[f] = o[f] || ''; });
+    o._konflik = pf ? konflikProfil_(pf, o._imp) : [];
     if (pf) {
       if (pf.pendidikan) o.pendidikan = normPend_(pf.pendidikan);
       if (pf.jurusan) o.jurusan = pf.jurusan;

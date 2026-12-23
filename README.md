@@ -43,7 +43,7 @@ Browser (GitHub Pages: index.html, app.js)  ──POST {fn,args}──▶  Apps 
 | Tanpa data di repo | Hanya kode. `.gitignore` menolak `*.xlsx`, `*.xls`, `*.csv`, `*.json` |
 | File Excel tidak diunggah | Dibaca di browser; hanya kolom yang dipetakan yang dikirim |
 | Minimisasi data | Database hanya menyimpan 18 kolom yang diperlukan |
-| Login berlapis | Password (HMAC-SHA256 + salt + pepper rahasia) **+ OTP email wajib**. ADMIN dapat menonaktifkan OTP sementara (1–72 jam) dari Pengaturan; otomatis aktif kembali dan tercatat di log audit |
+| Login berlapis | Password (HMAC-SHA256 + salt + pepper rahasia) **+ OTP email wajib**. ADMIN dapat menonaktifkan OTP sementara (1–24 jam) dari Pengaturan; otomatis aktif kembali dan tercatat di log audit |
 | Anti tebak | Kunci akun 15 menit setelah 5x salah; jeda login global setelah 100 kegagalan per 10 menit |
 | Sesi | Token acak hanya di memori halaman (tanpa cookie/localStorage); habis bila 30 menit tidak aktif |
 | Hak akses dicek di server | ADMIN / PENGELOLA (NIP disamarkan) / PIMPINAN (agregat saja, kelompok < 3 orang disembunyikan) |
@@ -60,6 +60,9 @@ Tab **Peta Jabatan** membandingkan kebutuhan (K) menurut Kepmen Diktisaintek Nom
 Tab **Layanan Kepegawaian** (ADMIN/PENGELOLA) berisi:
 - **Status kedudukan**: Aktif, BKO di tempat lain (unit/instansi dan nomor SK), atau Tugas Belajar dengan kategori *meninggalkan tugas* / *tidak meninggalkan tugas*, jangka waktu (mulai–selesai), dan nomor SK tugas belajar. Pengingat untuk tugas belajar yang berakhir ≤ 3 bulan atau sudah lewat.
 - **Jabatan & kelas**: nama jabatan (pilihan dari peta jabatan), kelas jabatan, TMT jabatan, dan nomor SK. Kelas yang sama dengan peta tidak disimpan agar tetap mengikuti peta; kelas berbeda ditandai. Hasilnya langsung dipakai di Dashboard dan Peta Jabatan.
+- **Kelengkapan data**: daftar periksa per pegawai; klik label (Kedudukan, Jabatan, Pendidikan, Golongan, KGB, Satyalancana) untuk membuka form bagian tersebut saja — penyimpanan parsial, bagian lain tidak tersentuh.
+- **Peringatan data impor berubah**: saat menyimpan, data impor saat itu dicatat sebagai pembanding. Bila impor berikutnya memuat nilai berbeda, pegawai ditandai; admin dapat *mengembalikan ke data impor* atau *tetap memakai hasil pemutakhiran*. Jumlahnya ditampilkan setelah impor.
+- **Pensiun**: TMT pensiun ≤ 12/24 bulan/5 tahun, usulan Pensiun BUP, penanda pegawai yang masih aktif melewati TMT pensiun.
 - **Pemutakhiran profil**: pendidikan terakhir, golongan & TMT golongan, TMT KGB terakhir, nomor SK, dan Satyalancana yang sudah diterima. Data disimpan di sheet `PROFIL_LAYANAN` per NIP, diutamakan atas data impor, dan tetap ada setelah impor ulang. Riwayat perubahan dicatat di `RIWAYAT_PROFIL`.
 - **KGB**: jatuh tempo 2 tahun sejak TMT KGB terakhir (diperkirakan dari TMT CPNS bila kosong).
 - **KP**: nominatif periode 1 April / 1 Oktober.

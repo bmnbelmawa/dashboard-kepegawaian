@@ -16,10 +16,12 @@ label { display: flex; flex-direction: column; gap: 6px; font-weight: 600; font-
 .btn.primary { background: var(--navy-2); color: #fff; } .btn.primary:hover { background: var(--navy); }
 .btn.ghost { background: transparent; border-color: #cfd8e3; } .btn.ghost.light { color: #fff; border-color: rgba(255,255,255,.4); }
 .btn.danger { background: var(--crit); color: #fff; }
+.btn.warn { background: #f5b301; color: #3d2a00; border-color: #e0a300; }
 .btn.block { width: 100%; margin-top: 6px; }
 .btn:disabled { opacity: .55; cursor: default; }
 .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; } .row.between { justify-content: space-between; } .row.end { justify-content: flex-end; margin-top: 12px; }
 .msg { margin-top: 12px; padding: 10px 12px; border-radius: 8px; font-size: 13px; background: #eef4fb; border: 1px solid #cfe0f5; }
+.msg.warn { background: #fff6e0; border-color: #f3d58a; color: #6b4a00; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; } .msg.warn.hidden { display: none; }
 .msg.err { background: #fdecec; border-color: #f5c2c2; color: #8c1d1d; } .msg.ok { background: #e9f7ee; border-color: #bfe5cb; color: #0b5b2a; }
 
 /* AUTH */
@@ -172,5 +174,9 @@ label { display: flex; flex-direction: column; gap: 6px; font-weight: 600; font-
 .rp thead { display: table-header-group; }
 .rp tr { break-inside: avoid; page-break-inside: avoid; }
 .rp-foot { margin-top: 14px; font-size: 8pt; color: #555; border-top: 1px solid #cfd8e3; padding-top: 4px; }
+.chip-btn { font: inherit; font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 999px; white-space: nowrap; border: 1px solid transparent; cursor: pointer; }
+.chip-btn.y { background: #e3f4e9; color: #0a7a33; } .chip-btn.n { background: #fdecec; color: #b3261e; }
+.chip-btn:hover, .chip-btn:focus-visible { border-color: currentColor; outline: none; }
+@media (min-width: 1200px) { #layKpis { grid-template-columns: repeat(7, minmax(0, 1fr)); } #layKpis .k-val { font-size: 24px; } }
 .form-2.sub { background: var(--bg); border-radius: 10px; padding: 10px 12px 0; margin: 0 0 8px; }
 .form-2.sub.hidden { display: none; }
