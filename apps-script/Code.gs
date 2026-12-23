@@ -1305,7 +1305,19 @@ function ensureSheet_(ss, name, headers) {
   return sh;
 }
 
+/** Kelas jabatan resmi per nama jabatan: Kepmen 181/M/KEP/2026 + pembaruan formasi. */
+function kelasResmi_() {
+  var m = {};
+  PETA_UNITS.forEach(function (u) { u.rows.forEach(function (row) { m[jabKey_(row[0])] = row[1]; }); });
+  try {
+    var sh = db_().getSheetByName(FORMASI_SHEET);
+    if (sh) sh.getDataRange().getValues().slice(1).forEach(function (r) { if (r[0] && Number(r[1])) m[jabKey_(intiJabatan_(r[0]))] = Number(r[1]); });
+  } catch (e) { /* abaikan */ }
+  return m;
+}
+
 function readRecords_() {
+  var KELAS = kelasResmi_();
   var sh = db_().getSheetByName(SH.DATA);
   var v = sh.getDataRange().getValues();
   var out = [];
@@ -1322,6 +1334,9 @@ function readRecords_() {
       o.jenis_jabatan = 'Fungsional';
       if (!o.jenjang) o.jenjang = normJenjang_(o.jabatan);
     }
+    // Kelas jabatan mengikuti Kepmen 181/M/KEP/2026 untuk jabatan yang ada di peta jabatan
+    var kr = KELAS[jabKey_(intiJabatan_(o.jabatan))];
+    if (kr && o.jenis_jabatan !== 'Alih Daya') { o.kelas_sumber = o.kelas_jabatan; o.kelas_jabatan = String(kr); }
     if (o.nama || o.nip) out.push(o);
   }
   return out;
