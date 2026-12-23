@@ -637,7 +637,8 @@
   function renderPeta() {
     var d = S.peta; if (!d) return;
     $('petaSk').textContent = 'Sesuai Keputusan Menteri Nomor ' + d.sk.nomor + ' tanggal ' + d.sk.tanggal + ' · Kondisi eksisting dari data pegawai' +
-      (d.dataPer ? ' impor ' + d.dataPer : '') + ' (' + fmt(d.pegawaiTotal) + ' pegawai' + (d.filteredBelmawa ? ' Direktorat Belmawa' : '') + ')';
+      (d.dataPer ? ' impor ' + d.dataPer : '') + ' (' + fmt(d.pegawaiTotal) + ' pegawai' + (d.filteredBelmawa ? ' Direktorat Belmawa' : '') + ')' +
+      (d.alihDaya ? ' · ' + fmt(d.alihDaya) + ' tenaga alih daya tidak dihitung karena bukan formasi ASN' : '');
     var kel = $('petaKelompok').value, stF = $('petaStatus').value, q = $('petaCari').value.trim().toLowerCase();
     var rows = d.rows.filter(function (r) {
       if (kel && r.kelompok !== kel) return false;

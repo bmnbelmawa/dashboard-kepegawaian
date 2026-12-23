@@ -50,7 +50,7 @@ var GOL_ORDER = ['I/a', 'I/b', 'I/c', 'I/d', 'II/a', 'II/b', 'II/c', 'II/d', 'II
 var ROMAN = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII', 'XIII', 'XIV', 'XV', 'XVI', 'XVII'];
 var PPPK_ORDER = ROMAN.map(function (r) { return 'PPPK ' + r; });
 var PEND_ORDER = ['SD', 'SMP', 'SMA', 'D1', 'D2', 'D3', 'D4', 'S1', 'S2', 'S3'];
-var JJ_ORDER = ['JPT', 'Administrator', 'Pengawas', 'Struktural', 'Fungsional', 'Pelaksana'];
+var JJ_ORDER = ['JPT', 'Administrator', 'Pengawas', 'Struktural', 'Fungsional', 'Pelaksana', 'Alih Daya'];
 var STATUS_ORDER = ['PNS', 'CPNS', 'PPPK', 'Non-ASN'];
 var USIA_BINS = [['< 25', 0, 24], ['25–29', 25, 29], ['30–34', 30, 34], ['35–39', 35, 39], ['40–44', 40, 44],
   ['45–49', 45, 49], ['50–54', 50, 54], ['55–59', 55, 59], ['≥ 60', 60, 200]];
@@ -569,9 +569,10 @@ function apiGetPetaJabatan(token) {
       });
     });
 
-    var outside = [];
+    var outside = [], alihDaya = 0;
     recs.forEach(function (r) {
-      var key = jabKey_(tidyJab_(r.jabatan));
+      if (isAlihDaya_(r)) { alihDaya++; return; }
+      var key = jabKey_(intiJabatan_(r.jabatan));
       var p = { nama: r.nama, nip: mask ? maskNip_(r.nip) : r.nip, golongan: r.golongan, kelas: r.kelas_jabatan, jabatan: jabFull_(r), kedudukan: r.kedudukan };
       if (map[key]) map[key].pegawai.push(p); else if (r.jabatan) outside.push(p);
     });
@@ -594,7 +595,7 @@ function apiGetPetaJabatan(token) {
     var imp = readImports_();
     return {
       sk: PETA_SK, rows: rows, perKelas: Object.keys(kelas).map(function (k) { return kelas[k]; }).sort(function (a, b) { return b.kelas - a.kelas; }),
-      outside: showNames ? outside.sort(function (a, b) { return a.nama.localeCompare(b.nama); }) : undefined, outsideCount: outside.length,
+      outside: showNames ? outside.sort(function (a, b) { return a.nama.localeCompare(b.nama); }) : undefined, outsideCount: outside.length, alihDaya: alihDaya,
       pegawaiTotal: recs.length, filteredBelmawa: anyBel && recs.length !== all.length, showNames: showNames, masked: mask,
       dataPer: imp.length ? imp[imp.length - 1].waktu : ''
     };
@@ -797,7 +798,7 @@ function buildOptions_(recs) {
 
 /** Nama jabatan tanpa jenjang dan tanpa keterangan unit ("... pada Subbagian X"). */
 function jabNama_(r) {
-  var s = tidyJab_(r.jabatan).replace(/\s+pada\s+.*$/i, '');
+  var s = intiJabatan_(r.jabatan);
   if (r.jenis_jabatan === 'Fungsional') s = s.replace(/\b(Ahli\s+(Utama|Madya|Muda|Pertama)|Penyelia|Mahir|Terampil|Pemula)\b/ig, '');
   s = s.replace(/[\s,\-–]+$/, '').replace(/\s+/g, ' ').trim();
   return s || UNKNOWN;
@@ -805,7 +806,7 @@ function jabNama_(r) {
 
 /** Nama jabatan lengkap (dengan jenjang) tanpa keterangan unit. */
 function jabFull_(r) {
-  return tidyJab_(r.jabatan).replace(/\s+pada\s+.*$/i, '').trim() || UNKNOWN;
+  return intiJabatan_(r.jabatan) || UNKNOWN;
 }
 
 var JENJANG_ORDER = ['Ahli Pertama', 'Ahli Muda', 'Ahli Madya', 'Ahli Utama', 'Pemula', 'Terampil', 'Mahir', 'Penyelia'];
@@ -881,7 +882,7 @@ function normalizeRecord_(raw) {
     if (!r.jk) r.jk = r.nip.charAt(14) === '1' ? 'L' : r.nip.charAt(14) === '2' ? 'P' : '';
   }
   r.golongan = normGol_(g('golongan'), r.status);
-  r.jabatan = g('jabatan');
+  r.jabatan = fixNarasi_(g('jabatan'));
   r.eselon = g('eselon');
   var es = r.eselon.toUpperCase().match(/^(?:ESELON\s*)?(IV|III|II|I)\b/);
   var jj = classifyJabatan_(g('jenis_jabatan') + (es ? ' ESELON ' + es[1] : ''), r.jabatan);
@@ -891,10 +892,11 @@ function normalizeRecord_(raw) {
   r.jenjang = normJenjang_(g('jenjang') + ' ' + r.jabatan);
   r.pendidikan = normPend_(g('pendidikan'));
   r.jurusan = g('jurusan');
-  r.unit_kerja = g('unit_kerja') || UNKNOWN;
-  r.unor_induk = g('unor_induk');
-  r.satker = g('satker');
-  r.eselon1 = g('eselon1');
+  r.unit_kerja = fixNarasi_(g('unit_kerja')) || UNKNOWN;
+  r.unor_induk = fixNarasi_(g('unor_induk'));
+  r.satker = fixNarasi_(g('satker'));
+  r.eselon1 = fixNarasi_(g('eselon1'));
+  if (isAlihDaya_(r)) { r.status = 'Non-ASN'; r.jenis_jabatan = 'Alih Daya'; }
   r.kedudukan = normKedudukan_(g('kedudukan'));
   r.tmt_jabatan = normDate_(g('tmt_jabatan'));
   r.kelas_jabatan = g('kelas_jabatan').replace(/[^0-9]/g, '');
@@ -998,6 +1000,24 @@ function tidyJab_(s) {
   }
   return s;
 }
+
+/** Perbaiki penamaan unit: "Direktorat Jenderal Pendidikan Tinggi, Riset, dan Teknologi" → "Direktorat Jenderal Pendidikan Tinggi". */
+function fixNarasi_(s) {
+  return String(s || '').replace(/Direktorat\s+Jenderal\s+Pendidikan\s+Tinggi\s*,?\s*Riset\s*,?\s*dan\s+Teknologi/gi, 'Direktorat Jenderal Pendidikan Tinggi');
+}
+
+/** Ambil inti nama jabatan: buang keterangan unit/organisasi dan pangkat yang ditulis di belakangnya.
+ *  "Kepala Subbagian Tata Usaha, Direktorat Pembelajaran dan ..." → "Kepala Subbagian Tata Usaha"
+ *  "Direktur Pembelajaran dan Kemahasiswaan Direktorat Jenderal ..., Pembina Utama Madya" → "Direktur Pembelajaran dan Kemahasiswaan" */
+function intiJabatan_(s) {
+  s = tidyJab_(s);
+  s = s.replace(/\s+pada\s+.*$/i, '');
+  s = s.replace(/\s*,\s*(Direktorat|Subdirektorat|Subdit|Subbagian|Bagian|Sekretariat|Biro|Pusat|Kementerian|Ditjen|Pembina|Penata|Pengatur|Juru)\b.*$/i, '');
+  s = s.replace(/\s+(Direktorat\s+Jenderal|Sekretariat\s+Direktorat\s+Jenderal|Kementerian|Ditjen)\b.*$/i, '');
+  return s.replace(/[\s,\-–]+$/, '').trim();
+}
+
+function isAlihDaya_(r) { return /alih\s*daya|outsourc|ppnpn|tenaga\s+pendukung/i.test(String(r.jabatan || '') + ' ' + String(r.status || '')); }
 
 function normJenjang_(v) {
   var s = v.toUpperCase();
@@ -1134,9 +1154,11 @@ function readRecords_() {
   for (var i = 1; i < v.length; i++) {
     var o = {};
     FIELDS.forEach(function (f) { var j = head.indexOf(f); o[f] = j >= 0 && v[i][j] != null ? String(v[i][j]) : ''; });
+    ['jabatan', 'unit_kerja', 'satker', 'eselon1', 'unor_induk'].forEach(function (f) { o[f] = fixNarasi_(o[f]); });
+    if (isAlihDaya_(o)) { o.status = 'Non-ASN'; o.jenis_jabatan = 'Alih Daya'; }
     // Koreksi data lama: jabatan berjenjang JF yang terlanjur tersimpan sebagai Pelaksana
     if (o.jenis_jabatan !== 'Fungsional' && JF_JENJANG_RE.test(o.jabatan) &&
-        ['JPT', 'Administrator', 'Pengawas'].indexOf(o.jenis_jabatan) < 0) {
+        ['JPT', 'Administrator', 'Pengawas', 'Alih Daya'].indexOf(o.jenis_jabatan) < 0) {
       o.jenis_jabatan = 'Fungsional';
       if (!o.jenjang) o.jenjang = normJenjang_(o.jabatan);
     }
