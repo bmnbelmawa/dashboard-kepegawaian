@@ -106,7 +106,7 @@
     S.token = null; S.user = null; S.meta = null; S.wb = null; S.parsed = null;
     destroyCharts();
     ['kpis', 'charts', 'lists', 'quality', 'tblList', 'tblUsers', 'tblAudit', 'tblImports', 'tblMap', 'printArea'].forEach(function (id) { clear($(id)); });
-    S.lastDash = null; S.cards = []; S.peta = null; ['petaKpis', 'tblPeta', 'tblPetaOut', 'petaChartBox', 'petaKelasBox'].forEach(function (id) { clear($(id)); });
+    S.lastDash = null; S.cards = []; S.peta = null; S.lay = null; clear($('tblLay')); clear($('layKpis')); ['petaKpis', 'tblPeta', 'tblPetaOut', 'petaChartBox', 'petaKelasBox'].forEach(function (id) { clear($(id)); });
     show($('scrApp'), false); show($('scrLogin'), true); resetAuthForms();
     closeModal();
     if (reason) msg($('authMsg'), reason, '');
@@ -142,6 +142,7 @@
     document.querySelectorAll('.tab').forEach(function (t) { show(t, t.id === 'tab-' + name); });
     if (name === 'dash' && S.dashDirty && S.token) loadDashboard();
     if (name === 'peta') loadPeta();
+    if (name === 'layanan') loadLayanan();
     if (name === 'import') loadImports();
     if (name === 'users') loadUsers();
     if (name === 'audit') loadAudit();
@@ -930,6 +931,217 @@
     }
   }
 
+  /* ================= LAYANAN KEPEGAWAIAN ================= */
+  S.layPanel = 'profil';
+  $('btnLayRefresh').addEventListener('click', loadLayanan);
+  document.querySelectorAll('#laySeg button').forEach(function (b) {
+    b.addEventListener('click', function () {
+      S.layPanel = b.getAttribute('data-p');
+      document.querySelectorAll('#laySeg button').forEach(function (x) { x.classList.toggle('active', x === b); });
+      $('layCari').value = ''; setLayFilterOptions(); renderLayanan();
+    });
+  });
+  $('layFilter').addEventListener('change', renderLayanan);
+  $('layCari').addEventListener('input', function () { clearTimeout(S.layT); S.layT = setTimeout(renderLayanan, 250); });
+  $('btnLayExport').addEventListener('click', exportLayanan);
+
+  function loadLayanan() {
+    loading(true);
+    withToken('apiGetLayanan').then(function (d) { S.lay = d; setLayFilterOptions(); renderLayanan(); })
+      .catch(function (e) { toast(e.message); }).finally(function () { loading(false); });
+  }
+
+  var LAY_FILTERS = {
+    profil: [['', 'Semua pegawai'], ['kurang', 'Belum lengkap'], ['pendidikan', 'Pendidikan belum diisi'], ['tmt_gol', 'TMT golongan belum diisi'], ['tmt_kgb', 'TMT KGB belum diisi'], ['slks', 'Satyalancana belum dicatat']],
+    kgb: [['3', 'Jatuh tempo ≤ 3 bulan (termasuk terlewat)'], ['6', 'Jatuh tempo ≤ 6 bulan'], ['12', 'Jatuh tempo ≤ 12 bulan'], ['', 'Semua']],
+    kp: [['ok', 'Memenuhi masa 4 tahun pada periode berikut'], ['nogol', 'TMT golongan belum diisi'], ['', 'Semua PNS']],
+    slks: [['ok', 'Memenuhi syarat & belum menerima'], ['10', 'X tahun'], ['20', 'XX tahun'], ['30', 'XXX tahun'], ['', 'Semua PNS']],
+    usulan: [['aktif', 'Usulan aktif (diajukan/diproses)'], ['', 'Semua usulan'], ['KGB', 'KGB'], ['KP', 'KP'], ['Satyalancana', 'Satyalancana'], ['Pendidikan', 'Pendidikan'], ['Selesai', 'Selesai'], ['Ditolak', 'Ditolak']]
+  };
+  function setLayFilterOptions() {
+    var sel = clear($('layFilter'));
+    LAY_FILTERS[S.layPanel].forEach(function (o) { sel.appendChild(h('option', { value: o[0], text: o[1] })); });
+  }
+  function isLengkap(r) { return r.lengkap.pendidikan && r.lengkap.tmt_gol && r.lengkap.tmt_kgb && r.lengkap.slks; }
+  function roman(n) { return n === 10 ? 'X' : n === 20 ? 'XX' : 'XXX'; }
+
+  function layRows() {
+    var d = S.lay, f = $('layFilter').value, q = $('layCari').value.trim().toLowerCase(), P = S.layPanel;
+    var match = function (r) { return !q || (r.nama + ' ' + r.nip).toLowerCase().indexOf(q) >= 0; };
+    if (P === 'usulan') return d.usulan.filter(function (u) {
+      if (q && (u.nama + ' ' + u.nip + ' ' + u.id).toLowerCase().indexOf(q) < 0) return false;
+      if (f === 'aktif') return u.status === 'Diajukan' || u.status === 'Diproses';
+      if (f === 'Selesai' || f === 'Ditolak') return u.status === f;
+      if (f) return u.jenis === f;
+      return true;
+    });
+    var rows = d.rows.filter(match);
+    if (P === 'profil') return rows.filter(function (r) { return !f || (f === 'kurang' ? !isLengkap(r) : !r.lengkap[f]); });
+    if (P === 'kgb') return rows.filter(function (r) { return r.kgbNext && (!f || r.kgbDays <= Number(f) * 30.5); }).sort(function (a, b) { return a.kgbDays - b.kgbDays; });
+    if (P === 'kp') return rows.filter(function (r) { return r.status === 'PNS' && (!f || (f === 'ok' ? r.kpEligible : !r.tmt_gol)); });
+    if (P === 'slks') return rows.filter(function (r) { return r.status === 'PNS' && (!f || (f === 'ok' ? r.slksEligible.length : r.slksEligible.indexOf(Number(f)) >= 0)); });
+    return rows;
+  }
+
+  function renderLayanan() {
+    var d = S.lay; if (!d) return;
+    $('layAsOf').textContent = 'Pemutakhiran pendidikan, KP, KGB, dan Satyalancana Karya Satya · dihitung per ' + d.asOf;
+    var rows = d.rows;
+    var tile = function (label, val, sub, cls) { return h('div', { class: 'kpi' }, h('div', { class: 'k-label', text: label }), h('div', { class: 'k-val', text: val }), h('div', { class: 'k-sub ' + (cls || ''), text: sub || '' })); };
+    var lengkap = rows.filter(isLengkap).length;
+    var kgb3 = rows.filter(function (r) { return r.kgbNext && r.kgbDays <= 92; }).length;
+    var kgbLewat = rows.filter(function (r) { return r.kgbNext && r.kgbDays < 0; }).length;
+    var kp = rows.filter(function (r) { return r.kpEligible; }).length;
+    var sl = rows.filter(function (r) { return r.slksEligible.length; }).length;
+    var aktif = d.usulan.filter(function (u) { return u.status === 'Diajukan' || u.status === 'Diproses'; }).length;
+    append(clear($('layKpis')), [
+      tile('Profil lengkap', lengkap + ' / ' + rows.length, rows.length ? Math.round(lengkap / rows.length * 100) + '% pegawai ASN' : ''),
+      tile('KGB ≤ 3 bulan', fmt(kgb3), kgbLewat ? '⚠ ' + kgbLewat + ' sudah lewat jatuh tempo' : 'termasuk yang terlewat', kgbLewat ? 'status-warn' : ''),
+      tile('KP periode ' + d.periodeKp, fmt(kp), 'masa 4 tahun dalam golongan'),
+      tile('Satyalancana', fmt(sl), 'memenuhi masa kerja & belum menerima'),
+      tile('Usulan aktif', fmt(aktif), 'diajukan / diproses')
+    ]);
+
+    var P = S.layPanel, list = layRows(), t = clear($('tblLay'));
+    show($('btnLayExport'), P !== 'profil');
+    var notes = {
+      profil: 'Data hasil pemutakhiran disimpan terpisah dan diutamakan atas data impor, sehingga tetap ada walaupun data pegawai diimpor ulang.',
+      kgb: 'KGB berikutnya = TMT KGB terakhir + 2 tahun. Bila TMT KGB belum diisi, tanggal diperkirakan dari TMT CPNS (bertanda "perkiraan") — mutakhirkan agar akurat.',
+      kp: 'KP reguler periode ' + d.periodeKp + ': PNS dengan masa dalam golongan ≥ 4 tahun. Belum memperhitungkan ijazah, SKP, atau batas golongan jabatan.',
+      slks: 'Satyalancana Karya Satya X/XX/XXX tahun berdasarkan masa kerja sejak TMT CPNS. Pastikan pegawai tidak pernah dijatuhi hukuman disiplin sedang/berat.',
+      usulan: 'Ubah status usulan sesuai proses di Biro SDM. Setiap perubahan tercatat di log audit.'
+    };
+    $('layNote').textContent = notes[P] + ' · ' + list.length + ' baris';
+    var btn = function (text, fn, cls) { return h('button', { class: 'btn ' + (cls || 'ghost') + ' sm', type: 'button', text: text, onclick: fn }); };
+    var head = function (cols) { append(t, h('thead', {}, h('tr', {}, cols.map(function (c) { return h('th', { text: c }); })))); };
+    var body = h('tbody');
+    var empty = function (n) { if (!list.length) body.appendChild(h('tr', {}, h('td', { colspan: n, class: 'muted', text: 'Tidak ada data yang sesuai filter.' }))); };
+
+    if (P === 'profil') {
+      head(['Nama', 'NIP', 'Gol.', 'Pendidikan', 'TMT Gol.', 'TMT KGB', 'Satyalancana', 'Kelengkapan', '']);
+      empty(9);
+      list.forEach(function (r) {
+        var L = r.lengkap;
+        body.appendChild(h('tr', {}, h('td', {}, h('b', { text: r.nama }), h('div', { class: 'unit-split', text: r.jabatan })), h('td', { text: r.nip }), h('td', { text: r.golongan }),
+          h('td', { text: r.pendidikan + (r.jurusan ? ' – ' + r.jurusan : '') }), h('td', { text: r.tmt_gol }), h('td', { text: r.tmt_kgb }),
+          h('td', {}, [10, 20, 30].filter(function (n) { return r['slks' + n]; }).map(function (n) { return h('span', { class: 'slks-b', text: roman(n), title: r['slks' + n] }); })),
+          h('td', {}, h('span', { class: 'chk' }, [['Pend.', L.pendidikan], ['TMT Gol', L.tmt_gol], ['KGB', L.tmt_kgb], ['SLKS', L.slks]].map(function (x) { return h('span', { class: x[1] ? 'y' : 'n', text: (x[1] ? '✓ ' : '✗ ') + x[0] }); }))),
+          h('td', {}, btn('Mutakhirkan', function () { profilForm(r); }, 'primary'))));
+      });
+    } else if (P === 'kgb') {
+      head(['Nama', 'NIP', 'Gol.', 'TMT KGB terakhir', 'KGB berikutnya', 'Sisa waktu', '']);
+      empty(7);
+      list.forEach(function (r) {
+        var st = r.kgbDays < 0 ? h('span', { class: 'st kurang', text: '⚠ Lewat ' + (-r.kgbDays) + ' hari' }) : r.kgbDays <= 92 ? h('span', { class: 'st lebih', text: r.kgbDays + ' hari lagi' }) : h('span', { class: 'st pas', text: Math.round(r.kgbDays / 30.5) + ' bulan lagi' });
+        body.appendChild(h('tr', {}, h('td', {}, h('b', { text: r.nama })), h('td', { text: r.nip }), h('td', { text: r.golongan }), h('td', { text: r.tmt_kgb || '—' }),
+          h('td', {}, r.kgbNext, r.kgbEst ? h('span', { class: 'upd-badge', text: 'perkiraan' }) : null), h('td', {}, st),
+          h('td', {}, h('div', { class: 'row' }, btn('Usulkan', function () { usulkan(r, 'KGB', 'KGB ' + r.golongan, r.kgbNext); }), btn('Mutakhirkan', function () { profilForm(r); })))));
+      });
+    } else if (P === 'kp') {
+      head(['Nama', 'NIP', 'Gol. sekarang', 'Naik ke', 'TMT Gol.', 'Pendidikan', 'Masa kerja', '']);
+      empty(8);
+      list.forEach(function (r) {
+        body.appendChild(h('tr', {}, h('td', {}, h('b', { text: r.nama }), h('div', { class: 'unit-split', text: r.jabatan })), h('td', { text: r.nip }), h('td', { text: r.golongan }),
+          h('td', {}, r.kpEligible ? h('b', { text: r.kpNaikKe }) : h('span', { class: 'muted', text: r.tmt_gol ? 'belum 4 th' : 'TMT gol. kosong' })),
+          h('td', { text: r.tmt_gol || '—' }), h('td', { text: r.pendidikan }), h('td', { text: r.masaKerja }),
+          h('td', {}, h('div', { class: 'row' }, r.kpEligible ? btn('Usulkan', function () { usulkan(r, 'KP', r.golongan + ' → ' + r.kpNaikKe, d.periodeKp); }) : null, btn('Mutakhirkan', function () { profilForm(r); })))));
+      });
+    } else if (P === 'slks') {
+      head(['Nama', 'NIP', 'Masa kerja', 'Memenuhi syarat', 'Sudah diterima', 'Berikutnya', '']);
+      empty(7);
+      list.forEach(function (r) {
+        body.appendChild(h('tr', {}, h('td', {}, h('b', { text: r.nama })), h('td', { text: r.nip }), h('td', { text: r.masaKerja }),
+          h('td', {}, r.slksEligible.map(function (n) { return h('span', { class: 'slks-b', text: roman(n) + ' tahun' }); })),
+          h('td', {}, [10, 20, 30].filter(function (n) { return r['slks' + n]; }).map(function (n) { return h('span', { class: 'chk' }, h('span', { class: 'y', text: roman(n) + ': ' + r['slks' + n] })); })),
+          h('td', { text: r.slksUpcoming ? roman(r.slksUpcoming.level) + ' tahun pada ' + r.slksUpcoming.tanggal : '—' }),
+          h('td', {}, h('div', { class: 'row' }, r.slksEligible.length ? btn('Usulkan', function () { var lv = r.slksEligible[r.slksEligible.length - 1]; usulkan(r, 'Satyalancana', 'Satyalancana Karya Satya ' + roman(lv) + ' tahun', String(new Date().getFullYear())); }) : null,
+            btn('Catat penerimaan', function () { profilForm(r); })))));
+      });
+    } else {
+      head(['ID', 'Jenis', 'Nama', 'NIP', 'Detail', 'Target', 'Status', 'Catatan', 'Riwayat']);
+      empty(9);
+      list.forEach(function (u) {
+        var sel = h('select', {}, d.statusList.map(function (x) { return h('option', { value: x, text: x }); }));
+        sel.value = u.status;
+        sel.addEventListener('change', function () {
+          var note = h('input', { value: u.catatan, maxlength: 200, placeholder: 'mis. nomor SK / alasan' });
+          var prev = u.status;
+          openModal([h('h3', { text: 'Ubah status usulan ' + u.id }), h('p', { text: u.jenis + ' · ' + u.nama + ' → ' + sel.value }), h('label', {}, 'Catatan', note),
+            h('div', { class: 'row end' }, h('button', { class: 'btn ghost', text: 'Batal', onclick: function () { sel.value = prev; closeModal(); } }),
+              h('button', { class: 'btn primary', text: 'Simpan', onclick: function () {
+                loading(true);
+                withToken('apiUpdateUsulan', u.id, sel.value, note.value).then(function () { closeModal(); toast('Status usulan diperbarui.'); loadLayanan(); })
+                  .catch(function (e) { toast(e.message); sel.value = prev; }).finally(function () { loading(false); });
+              } }))]);
+        });
+        var cls = u.status === 'Selesai' ? 'pas' : u.status === 'Ditolak' ? 'kurang' : 'lebih';
+        body.appendChild(h('tr', {}, h('td', { text: u.id }), h('td', {}, h('span', { class: 'st ' + cls, text: u.jenis })), h('td', {}, h('b', { text: u.nama })), h('td', { text: u.nip }),
+          h('td', { text: u.detail }), h('td', { text: u.target }), h('td', {}, sel), h('td', { text: u.catatan }),
+          h('td', { class: 'unit-split', text: 'Dibuat ' + u.dibuat + ' (' + u.dibuat_oleh + ')' + (u.diubah ? ' · diubah ' + u.diubah + ' (' + u.diubah_oleh + ')' : '') })));
+      });
+    }
+    t.appendChild(body);
+  }
+
+  function usulkan(r, jenis, detail, target) {
+    confirmModal('Buat usulan ' + jenis, [h('p', { text: r.nama + ' · ' + detail + (target ? ' · target ' + target : '') }),
+      h('p', { class: 'hint', text: 'Usulan tercatat dengan status "Diajukan" dan bisa dipantau di menu Usulan & Status.' })], 'Buat usulan', function () {
+      loading(true);
+      withToken('apiCreateUsulan', r.id, jenis, detail, target).then(function (uid) { toast('Usulan ' + uid + ' dibuat.'); loadLayanan(); })
+        .catch(function (e) { toast(e.message); }).finally(function () { loading(false); });
+    });
+  }
+
+  function profilForm(r) {
+    var inp = function (v, o) { return h('input', Object.assign({ value: v || '' }, o || {})); };
+    var pend = h('select', {}, h('option', { value: '', text: '— pilih —' }), ['SD', 'SMP', 'SMA', 'D1', 'D2', 'D3', 'D4', 'S1', 'S2', 'S3'].map(function (x) { return h('option', { value: x, text: x }); }));
+    pend.value = r.pendidikan || '';
+    var f = {
+      jurusan: inp(r.jurusan, { maxlength: 100 }), tahun_lulus: inp(r.tahun_lulus, { inputmode: 'numeric', maxlength: 4, placeholder: 'mis. 2019' }),
+      golongan: inp(r.golongan, { maxlength: 12, placeholder: 'mis. III/b' }), tmt_gol: inp(r.tmt_gol, { type: 'date' }), no_sk_kp: inp(r.no_sk_kp, { maxlength: 80 }),
+      tmt_kgb: inp(r.tmt_kgb, { type: 'date' }), no_sk_kgb: inp(r.no_sk_kgb, { maxlength: 80 }),
+      slks10: inp(r.slks10, { maxlength: 60, placeholder: 'No. Keppres / tahun' }), slks20: inp(r.slks20, { maxlength: 60, placeholder: 'No. Keppres / tahun' }), slks30: inp(r.slks30, { maxlength: 60, placeholder: 'No. Keppres / tahun' })
+    };
+    var err = h('div', { class: 'msg err hidden' });
+    openModal([h('h3', { text: 'Pemutakhiran data layanan' }), h('p', { class: 'hint', text: r.nama + ' · ' + r.nip + ' · ' + r.jabatan }),
+      h('div', { class: 'form-2' },
+        h('h4', { text: 'Pendidikan terakhir' }), h('label', {}, 'Jenjang', pend), h('label', {}, 'Tahun lulus', f.tahun_lulus), h('label', { style: 'grid-column:1/-1' }, 'Jurusan / program studi', f.jurusan),
+        h('h4', { text: 'Pangkat / golongan (KP)' }), h('label', {}, 'Golongan', f.golongan), h('label', {}, 'TMT golongan', f.tmt_gol), h('label', { style: 'grid-column:1/-1' }, 'Nomor SK KP terakhir', f.no_sk_kp),
+        h('h4', { text: 'Kenaikan gaji berkala (KGB)' }), h('label', {}, 'TMT KGB terakhir', f.tmt_kgb), h('label', {}, 'Nomor SK KGB', f.no_sk_kgb),
+        h('h4', { text: 'Satyalancana Karya Satya (isi bila sudah menerima)' }), h('label', {}, 'X tahun', f.slks10), h('label', {}, 'XX tahun', f.slks20), h('label', {}, 'XXX tahun', f.slks30)),
+      err,
+      h('div', { class: 'row end' }, h('button', { class: 'btn ghost', text: 'Batal', onclick: closeModal }),
+        h('button', { class: 'btn primary', text: 'Simpan', onclick: function () {
+          var data = { pendidikan: pend.value }; Object.keys(f).forEach(function (k) { data[k] = f[k].value.trim(); });
+          loading(true);
+          withToken('apiSaveProfil', r.id, data).then(function () { closeModal(); toast('Data ' + r.nama + ' dimutakhirkan.'); loadLayanan(); })
+            .catch(function (e) { msg(err, e.message, 'err'); }).finally(function () { loading(false); });
+        } }))]);
+    $('modalCard').classList.add('wide');
+  }
+
+  function exportLayanan() {
+    var P = S.layPanel, list = layRows();
+    if (!list.length) return toast('Tidak ada data untuk diunduh.');
+    var map = {
+      kgb: { name: 'Nominatif_KGB', cols: [['No', null], ['Nama', 'nama'], ['NIP', 'nip'], ['Golongan', 'golongan'], ['TMT KGB terakhir', 'tmt_kgb'], ['KGB berikutnya', 'kgbNext'], ['Keterangan', function (r) { return r.kgbEst ? 'perkiraan dari TMT CPNS' : ''; }]] },
+      kp: { name: 'Nominatif_KP', cols: [['No', null], ['Nama', 'nama'], ['NIP', 'nip'], ['Jabatan', 'jabatan'], ['Golongan', 'golongan'], ['Naik ke', 'kpNaikKe'], ['TMT golongan', 'tmt_gol'], ['Pendidikan', 'pendidikan'], ['Periode', 'kpPeriode']] },
+      slks: { name: 'Nominatif_Satyalancana', cols: [['No', null], ['Nama', 'nama'], ['NIP', 'nip'], ['Masa kerja', 'masaKerja'], ['Memenuhi syarat', function (r) { return r.slksEligible.map(function (n) { return roman(n) + ' tahun'; }).join(', '); }]] },
+      usulan: { name: 'Usulan_Layanan', cols: [['No', null], ['ID', 'id'], ['Jenis', 'jenis'], ['Nama', 'nama'], ['NIP', 'nip'], ['Detail', 'detail'], ['Target', 'target'], ['Status', 'status'], ['Catatan', 'catatan']] }
+    }[P];
+    loading(true);
+    withToken('apiLogReport', 'xlsx', { filter: map.name + ' (' + list.length + ' baris)' }).then(ensureXlsx).then(function () {
+      var aoa = [map.cols.map(function (c) { return c[0]; })].concat(list.map(function (r, i) {
+        return map.cols.map(function (c) { return c[1] === null ? i + 1 : typeof c[1] === 'function' ? c[1](r) : (r[c[1]] == null ? '' : r[c[1]]); });
+      }));
+      var ws = XLSX.utils.aoa_to_sheet(aoa);
+      ws['!cols'] = map.cols.map(function (c) { return { wch: Math.max(6, c[0].length + 4, c[0] === 'Nama' || c[0] === 'Jabatan' ? 32 : 18) }; });
+      var wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Nominatif');
+      XLSX.writeFile(wb, map.name + '_' + dateTag() + '.xlsx');
+      toast('Nominatif diunduh.');
+    }).catch(function (e) { toast(e.message); }).finally(function () { loading(false); });
+  }
+
   /* ================= DAFTAR PEGAWAI (di dashboard) ================= */
   var PAGE = 25;
   $('btnSearch').addEventListener('click', function () { S.listPage = 0; loadList(); });
@@ -1297,7 +1509,7 @@
 
   /* ================= MODAL ================= */
   function openModal(children) { var c = clear($('modalCard')); append(c, children); show($('modal'), true); }
-  function closeModal() { show($('modal'), false); clear($('modalCard')); }
+  function closeModal() { show($('modal'), false); clear($('modalCard')); $('modalCard').classList.remove('wide'); }
   function confirmModal(title, body, okText, onOk, danger) {
     openModal([h('h3', { text: title }), body, h('div', { class: 'row end' },
       h('button', { class: 'btn ghost', text: 'Batal', onclick: closeModal }),

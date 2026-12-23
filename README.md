@@ -56,6 +56,17 @@ Browser (GitHub Pages: index.html, app.js)  ──POST {fn,args}──▶  Apps 
 ## Peta Jabatan
 Tab **Peta Jabatan** membandingkan kebutuhan (K) menurut Kepmen Diktisaintek Nomor 181/M/KEP/2026 (Lampiran F.2, Direktorat Pembelajaran dan Kemahasiswaan) dengan kondisi eksisting (B), yaitu pegawai di data terakhir yang jabatannya sesuai. Tab ini menampilkan grafik per jabatan dan per kelas, status kurang/terpenuhi/lebih, nama pegawai per jabatan (ADMIN/PENGELOLA), dan daftar pegawai yang jabatannya di luar peta. Data K disimpan di `PETA_UNITS` pada `apps-script/Code.gs`. Kebutuhan dapat diperbarui sesuai persetujuan instansi pembina/KemenPANRB lewat kartu **Pembaruan formasi** (ADMIN), disimpan di sheet `FORMASI_UPDATE`. Data awalnya adalah persetujuan MenPANRB B/5676/M.SM.01.00/2026 untuk JF Analis Kebijakan: Ahli Madya 3, Ahli Muda 6, Ahli Pertama 7. Pilihan "K sesuai SK" menampilkan angka SK tanpa pembaruan.
 
+## Layanan Kepegawaian
+Tab **Layanan Kepegawaian** (ADMIN/PENGELOLA) berisi:
+- **Pemutakhiran profil**: pendidikan terakhir, golongan & TMT golongan, TMT KGB terakhir, nomor SK, dan Satyalancana yang sudah diterima. Data disimpan di sheet `PROFIL_LAYANAN` per NIP, diutamakan atas data impor, dan tetap ada setelah impor ulang. Riwayat perubahan dicatat di `RIWAYAT_PROFIL`.
+- **KGB**: jatuh tempo 2 tahun sejak TMT KGB terakhir (diperkirakan dari TMT CPNS bila kosong).
+- **KP**: nominatif periode 1 April / 1 Oktober.
+- **Satyalancana Karya Satya** X/XX/XXX tahun.
+- **Usulan & status** (`USULAN_LAYANAN`): Diajukan → Diproses → Selesai/Ditolak.
+- Unduh nominatif Excel. Setiap unduhan tercatat di log audit.
+
+Data pribadi (alamat, nomor HP, status pernikahan) sengaja tidak disimpan.
+
 ## Cetak laporan
 Tombol **PDF** dan **Word** di dashboard menyusun laporan sesuai filter aktif: ringkasan, grafik, dan tabel angka. Peran ADMIN dan PENGELOLA bisa menambahkan daftar nama pensiun dan proyeksi KP. Laporan dibuat di browser, tidak disimpan di server, diberi tanda **RAHASIA**, dan setiap cetak tercatat di log audit (`CETAK_LAPORAN`).
 

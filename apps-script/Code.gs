@@ -93,7 +93,11 @@ var API_FUNCS = {
   apiSetOtpPause: function (a) { return apiSetOtpPause(a[0], a[1]); },
   apiGetPetaJabatan: function (a) { return apiGetPetaJabatan(a[0], a[1]); },
   apiSaveFormasi: function (a) { return apiSaveFormasi(a[0], a[1]); },
-  apiDeleteFormasi: function (a) { return apiDeleteFormasi(a[0], a[1]); }
+  apiDeleteFormasi: function (a) { return apiDeleteFormasi(a[0], a[1]); },
+  apiGetLayanan: function (a) { return apiGetLayanan(a[0]); },
+  apiSaveProfil: function (a) { return apiSaveProfil(a[0], a[1], a[2]); },
+  apiCreateUsulan: function (a) { return apiCreateUsulan(a[0], a[1], a[2], a[3], a[4]); },
+  apiUpdateUsulan: function (a) { return apiUpdateUsulan(a[0], a[1], a[2], a[3]); }
 };
 
 function doPost(e) {
@@ -370,7 +374,7 @@ function apiImport(token, rows, fileName) {
 /** Catat setiap cetak/unduh laporan di log audit (laporan dibuat di browser, bukan di server). */
 function apiLogReport(token, format, info) {
   return guard_(token, ROLES, function (s) {
-    var fmt = format === 'docx' ? 'Word' : 'PDF';
+    var fmt = format === 'docx' ? 'Word' : format === 'xlsx' ? 'Excel' : 'PDF';
     var withNames = info && info.names && s.r !== 'PIMPINAN';
     audit_(s.u, 'CETAK_LAPORAN', fmt + (withNames ? ' + daftar nama' : '') + (info && info.filter ? ' | filter: ' + String(info.filter).slice(0, 120) : ''));
     return { allowNames: s.r !== 'PIMPINAN' };
@@ -759,6 +763,201 @@ function apiGetPetaJabatan(token, basis) {
       pegawaiTotal: recs.length, filteredBelmawa: anyBel && recs.length !== all.length, showNames: showNames, masked: mask,
       dataPer: imp.length ? imp[imp.length - 1].waktu : ''
     };
+  });
+}
+
+/* =========================================================================
+ * LAYANAN KEPEGAWAIAN — pemutakhiran pendidikan, KP, KGB, Satyalancana
+ * Data pemutakhiran disimpan terpisah (PROFIL_LAYANAN) per NIP sehingga tetap
+ * ada walaupun data pegawai diimpor ulang, dan diutamakan atas data impor.
+ * ========================================================================= */
+var PROFIL_SHEET = 'PROFIL_LAYANAN';
+var PROFIL_FIELDS = ['nip', 'pendidikan', 'jurusan', 'tahun_lulus', 'golongan', 'tmt_gol', 'no_sk_kp', 'tmt_kgb', 'no_sk_kgb',
+  'slks10', 'slks20', 'slks30', 'diubah_oleh', 'waktu'];
+var USULAN_SHEET = 'USULAN_LAYANAN';
+var USULAN_FIELDS = ['id', 'jenis', 'nip', 'nama', 'detail', 'target', 'status', 'catatan', 'dibuat_oleh', 'dibuat', 'diubah_oleh', 'diubah'];
+var RIWAYAT_SHEET = 'RIWAYAT_PROFIL';
+var USULAN_STATUS = ['Diajukan', 'Diproses', 'Selesai', 'Ditolak'];
+var SLKS_LEVELS = [10, 20, 30];
+
+function layananSheet_(name, headers) { return ensureSheet_(db_(), name, headers); }
+
+function getProfilMap_() {
+  var sh = db_().getSheetByName(PROFIL_SHEET);
+  var out = {};
+  if (!sh) return out;
+  var v = sh.getDataRange().getValues();
+  for (var i = 1; i < v.length; i++) {
+    var nip = String(v[i][0] || '').replace(/\D/g, '');
+    if (!nip) continue;
+    var o = {};
+    PROFIL_FIELDS.forEach(function (f, j) {
+      var x = v[i][j];
+      if (x instanceof Date) o[f] = f === 'waktu' ? x : isoDate_(x); // jaga-jaga bila Sheets mengubah teks tanggal menjadi Date
+      else o[f] = String(x == null ? '' : x);
+    });
+    o._row = i + 1; out[nip] = o;
+  }
+  return out;
+}
+
+/** ID samaran untuk pegawai (tidak membuka NIP ke peran yang NIP-nya disamarkan). */
+function pegId_(nip) {
+  var pepper = PropertiesService.getScriptProperties().getProperty('PEPPER') || '';
+  return toHex_(Utilities.computeHmacSha256Signature('peg:' + nip, pepper)).slice(0, 20);
+}
+
+function kgbInfo_(r, prof, now) {
+  // KGB tiap 2 tahun sejak TMT KGB terakhir; bila belum diisi, diperkirakan dari TMT CPNS.
+  var base = parseIso_(prof && prof.tmt_kgb), est = false;
+  if (!base) {
+    var tc = parseIso_(r.tmt_cpns);
+    if (!tc) return null;
+    var yrs = diffYM_(tc, now).y; var step = Math.floor(yrs / 2) * 2;
+    base = new Date(tc.getFullYear() + step, tc.getMonth(), 1); est = true;
+  }
+  var next = new Date(base.getFullYear() + 2, base.getMonth(), base.getDate());
+  while (next < addMonths_(now, -12)) next = new Date(next.getFullYear() + 2, next.getMonth(), next.getDate());
+  var days = Math.round((next - now) / 86400000);
+  return { next: next, est: est, days: days };
+}
+
+function slksInfo_(r, prof, now) {
+  var tc = parseIso_(r.tmt_cpns);
+  if (!tc) return null;
+  var mk = diffYM_(tc, now).y, eligible = [], upcoming = null;
+  SLKS_LEVELS.forEach(function (lv) {
+    var has = prof && String(prof['slks' + lv] || '').trim();
+    if (has) return;
+    if (mk >= lv) eligible.push(lv);
+    else if (!upcoming) upcoming = { level: lv, tanggal: new Date(tc.getFullYear() + lv, tc.getMonth(), tc.getDate()) };
+  });
+  return { mk: mk, eligible: eligible, upcoming: upcoming };
+}
+
+function apiGetLayanan(token) {
+  return guard_(token, ['ADMIN', 'PENGELOLA'], function (s) {
+    var cfg = getConfig_(), now = new Date();
+    var mask = s.r !== 'ADMIN' && isTrue_(cfg.MASK_NIP_PENGELOLA);
+    var prof = getProfilMap_();
+    var recs = readRecords_().filter(function (r) { return r.nip && (r.status === 'PNS' || r.status === 'CPNS' || r.status === 'PPPK'); });
+    var periode = nextKpPeriode_(now);
+    var rows = recs.map(function (r) {
+      var p = prof[r.nip] || null;
+      var pns = r.status === 'PNS';
+      var kgb = pns || r.status === 'PPPK' ? kgbInfo_(r, p, now) : null;
+      var sl = pns ? slksInfo_(r, p, now) : null;
+      var d = derive_(r, now, cfg);
+      var lengkap = { pendidikan: !!(r.pendidikan && r.pendidikan !== UNKNOWN), tmt_gol: !!r.tmt_gol, tmt_kgb: !!(p && p.tmt_kgb), slks: !!(p && (p.slks10 || p.slks20 || p.slks30)) || (sl && sl.mk < 10) };
+      return {
+        id: pegId_(r.nip), nama: r.nama, nip: mask ? maskNip_(r.nip) : r.nip, status: r.status, golongan: r.golongan || '', jabatan: jabFull_(r),
+        pendidikan: r.pendidikan === UNKNOWN ? '' : r.pendidikan, jurusan: r.jurusan || '', tahun_lulus: p ? p.tahun_lulus : '',
+        tmt_gol: r.tmt_gol || '', no_sk_kp: p ? p.no_sk_kp : '', tmt_kgb: p ? p.tmt_kgb : '', no_sk_kgb: p ? p.no_sk_kgb : '',
+        slks10: p ? p.slks10 : '', slks20: p ? p.slks20 : '', slks30: p ? p.slks30 : '',
+        masaKerja: d.mkText, mkTahun: d.mkYears,
+        kgbNext: kgb ? fmtDate_(kgb.next) : '', kgbNextIso: kgb ? isoDate_(kgb.next) : '', kgbDays: kgb ? kgb.days : null, kgbEst: kgb ? kgb.est : false,
+        kpEligible: d.kpEligible, kpNaikKe: d.kpNext, kpPeriode: fmtDate_(periode),
+        slksEligible: sl ? sl.eligible : [], slksUpcoming: sl && sl.upcoming ? { level: sl.upcoming.level, tanggal: fmtDate_(sl.upcoming.tanggal) } : null,
+        lengkap: lengkap, diubah: p ? (p.diubah_oleh + (p.waktu ? ' · ' + fmtDateTime_(p.waktu) : '')) : ''
+      };
+    }).sort(function (a, b) { return a.nama.localeCompare(b.nama); });
+    var idToName = {}; rows.forEach(function (r) { idToName[r.id] = r.nama; });
+    audit_(s.u, 'LIHAT_LAYANAN', rows.length + ' pegawai');
+    return { rows: rows, usulan: getUsulan_(mask), periodeKp: fmtDate_(periode), statusList: USULAN_STATUS, asOf: fmtDate_(now) };
+  });
+}
+
+function isoDate_(d) { return d.getFullYear() + '-' + pad2_(d.getMonth() + 1) + '-' + pad2_(d.getDate()); }
+
+function findNipById_(id) {
+  var recs = readRecords_();
+  for (var i = 0; i < recs.length; i++) if (recs[i].nip && pegId_(recs[i].nip) === id) return recs[i];
+  return null;
+}
+
+function apiSaveProfil(token, id, data) {
+  return guard_(token, ['ADMIN', 'PENGELOLA'], function (s) {
+    var r = findNipById_(String(id || ''));
+    if (!r) throw userErr_('Pegawai tidak ditemukan. Muat ulang halaman.');
+    data = data || {};
+    var clean = {
+      pendidikan: data.pendidikan ? normPend_(String(data.pendidikan)) : '', jurusan: String(data.jurusan || '').slice(0, 100),
+      tahun_lulus: String(data.tahun_lulus || '').replace(/\D/g, '').slice(0, 4),
+      golongan: data.golongan ? normGol_(String(data.golongan), r.status) : '', tmt_gol: normDate_(String(data.tmt_gol || '')),
+      no_sk_kp: String(data.no_sk_kp || '').slice(0, 80), tmt_kgb: normDate_(String(data.tmt_kgb || '')), no_sk_kgb: String(data.no_sk_kgb || '').slice(0, 80),
+      slks10: String(data.slks10 || '').slice(0, 60), slks20: String(data.slks20 || '').slice(0, 60), slks30: String(data.slks30 || '').slice(0, 60)
+    };
+    if (clean.pendidikan === UNKNOWN) throw userErr_('Jenjang pendidikan tidak dikenali (contoh: SMA, D3, S1, S2, S3).');
+    if (data.golongan && !clean.golongan) throw userErr_('Golongan tidak dikenali (contoh: III/b).');
+    if (data.tmt_gol && !clean.tmt_gol) throw userErr_('Format TMT golongan tidak valid.');
+    if (data.tmt_kgb && !clean.tmt_kgb) throw userErr_('Format TMT KGB tidak valid.');
+    if (clean.tahun_lulus && (Number(clean.tahun_lulus) < 1950 || Number(clean.tahun_lulus) > new Date().getFullYear())) throw userErr_('Tahun lulus tidak valid.');
+    var lock = LockService.getScriptLock(); lock.waitLock(20000);
+    try {
+      var sh = layananSheet_(PROFIL_SHEET, PROFIL_FIELDS);
+      sh.getRange('A:M').setNumberFormat('@');
+      var prof = getProfilMap_(), old = prof[r.nip] || {};
+      var row = [r.nip].concat(PROFIL_FIELDS.slice(1, -2).map(function (f) { return clean[f]; })).concat([s.u, new Date()]);
+      if (old._row) sh.getRange(old._row, 1, 1, row.length).setValues([row]); else sh.appendRow(row);
+      var rw = layananSheet_(RIWAYAT_SHEET, ['waktu', 'oleh', 'pegawai', 'kolom', 'lama', 'baru']);
+      PROFIL_FIELDS.slice(1, -2).forEach(function (f) {
+        var a = String(old[f] == null ? '' : old[f]), b = String(clean[f]);
+        if (a !== b) rw.appendRow([new Date(), s.u, pegId_(r.nip), f, a, b]);
+      });
+    } finally { lock.releaseLock(); }
+    audit_(s.u, 'MUTAKHIRKAN_PROFIL', 'Pegawai ' + pegId_(r.nip).slice(0, 8));
+    return true;
+  });
+}
+
+function getUsulan_(mask) {
+  var sh = db_().getSheetByName(USULAN_SHEET);
+  if (!sh) return [];
+  var v = sh.getDataRange().getValues(), out = [];
+  for (var i = 1; i < v.length; i++) {
+    if (!v[i][0]) continue;
+    var o = {}; USULAN_FIELDS.forEach(function (f, j) { o[f] = v[i][j]; });
+    o.nip = mask ? maskNip_(String(o.nip)) : String(o.nip);
+    o.dibuat = o.dibuat ? fmtDateTime_(o.dibuat) : ''; o.diubah = o.diubah ? fmtDateTime_(o.diubah) : '';
+    if (o.target instanceof Date) o.target = fmtDate_(o.target);
+    ['id', 'jenis', 'nama', 'detail', 'target', 'status', 'catatan', 'dibuat_oleh', 'diubah_oleh'].forEach(function (k) { o[k] = String(o[k] == null ? '' : o[k]); });
+    out.push(o);
+  }
+  return out.reverse();
+}
+
+function apiCreateUsulan(token, id, jenis, detail, target) {
+  return guard_(token, ['ADMIN', 'PENGELOLA'], function (s) {
+    if (['KGB', 'KP', 'Satyalancana', 'Pendidikan'].indexOf(jenis) < 0) throw userErr_('Jenis layanan tidak valid.');
+    var r = findNipById_(String(id || ''));
+    if (!r) throw userErr_('Pegawai tidak ditemukan.');
+    var sh = layananSheet_(USULAN_SHEET, USULAN_FIELDS);
+    sh.getRange('A:F').setNumberFormat('@');
+    var v = sh.getDataRange().getValues();
+    for (var i = 1; i < v.length; i++) {
+      if (String(v[i][2]) === r.nip && v[i][1] === jenis && String(v[i][5]) === String(target || '') && ['Diajukan', 'Diproses'].indexOf(String(v[i][6])) >= 0)
+        throw userErr_('Usulan ' + jenis + ' untuk pegawai ini dengan target yang sama masih aktif.');
+    }
+    var uid = 'U' + Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyMMddHHmmss') + Math.floor(Math.random() * 90 + 10);
+    sh.appendRow([uid, jenis, r.nip, r.nama, String(detail || '').slice(0, 120), String(target || '').slice(0, 40), 'Diajukan', '', s.u, new Date(), '', '']);
+    audit_(s.u, 'USULAN_BARU', jenis + ' ' + uid);
+    return uid;
+  });
+}
+
+function apiUpdateUsulan(token, uid, status, catatan) {
+  return guard_(token, ['ADMIN', 'PENGELOLA'], function (s) {
+    if (USULAN_STATUS.indexOf(status) < 0) throw userErr_('Status tidak valid.');
+    var sh = db_().getSheetByName(USULAN_SHEET);
+    if (!sh) throw userErr_('Usulan tidak ditemukan.');
+    var v = sh.getDataRange().getValues();
+    for (var i = 1; i < v.length; i++) if (String(v[i][0]) === String(uid)) {
+      sh.getRange(i + 1, 7, 1, 2).setValues([[status, String(catatan || '').slice(0, 200)]]);
+      sh.getRange(i + 1, 11, 1, 2).setValues([[s.u, new Date()]]);
+      audit_(s.u, 'USULAN_STATUS', uid + ' → ' + status);
+      return true;
+    }
+    throw userErr_('Usulan tidak ditemukan.');
   });
 }
 
@@ -1318,6 +1517,8 @@ function kelasResmi_() {
 
 function readRecords_() {
   var KELAS = kelasResmi_();
+  var PROF = {};
+  try { PROF = getProfilMap_(); } catch (e) { PROF = {}; }
   var sh = db_().getSheetByName(SH.DATA);
   var v = sh.getDataRange().getValues();
   var out = [];
@@ -1333,6 +1534,14 @@ function readRecords_() {
         ['JPT', 'Administrator', 'Pengawas', 'Alih Daya'].indexOf(o.jenis_jabatan) < 0) {
       o.jenis_jabatan = 'Fungsional';
       if (!o.jenjang) o.jenjang = normJenjang_(o.jabatan);
+    }
+    // Data hasil pemutakhiran layanan (diverifikasi TU) diutamakan atas data impor
+    var pf = o.nip && PROF[o.nip];
+    if (pf) {
+      if (pf.pendidikan) o.pendidikan = normPend_(pf.pendidikan);
+      if (pf.jurusan) o.jurusan = pf.jurusan;
+      if (pf.golongan) o.golongan = pf.golongan;
+      if (pf.tmt_gol) o.tmt_gol = pf.tmt_gol;
     }
     // Kelas jabatan mengikuti Kepmen 181/M/KEP/2026 untuk jabatan yang ada di peta jabatan
     var kr = KELAS[jabKey_(intiJabatan_(o.jabatan))];

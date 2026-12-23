@@ -71,6 +71,7 @@
     <nav class="tabs" id="tabs">
       <button data-tab="dash" class="active">Dashboard</button>
       <button data-tab="peta">Peta Jabatan</button>
+      <button data-tab="layanan" data-roles="ADMIN,PENGELOLA">Layanan Kepegawaian</button>
       <button data-tab="import" data-roles="ADMIN">Impor Data</button>
       <button data-tab="users" data-roles="ADMIN">Pengguna</button>
       <button data-tab="audit" data-roles="ADMIN">Log Audit</button>
@@ -187,6 +188,34 @@
           <h3 id="petaOutsideTitle">Pegawai dengan jabatan di luar peta jabatan</h3>
           <p class="hint">Jabatan pegawai berikut tidak tercantum di peta jabatan Direktorat Belmawa, atau penulisan namanya berbeda dari SK. Periksa nomenklatur jabatannya di data sumber.</p>
           <div class="tbl-wrap"><table class="tbl" id="tblPetaOut"></table></div>
+        </div>
+      </div>
+
+      <!-- LAYANAN KEPEGAWAIAN -->
+      <div class="tab hidden" id="tab-layanan">
+        <div class="card">
+          <div class="card-h">
+            <div><h3 style="margin:0">Layanan Kepegawaian</h3>
+              <div class="hint" id="layAsOf">Pemutakhiran pendidikan, kenaikan pangkat (KP), kenaikan gaji berkala (KGB), dan Satyalancana Karya Satya</div></div>
+            <button class="btn ghost sm" id="btnLayRefresh" type="button">Muat ulang</button>
+          </div>
+          <div class="seg" id="laySeg">
+            <button data-p="profil" class="active">Pemutakhiran Profil</button>
+            <button data-p="kgb">KGB</button>
+            <button data-p="kp">Kenaikan Pangkat</button>
+            <button data-p="slks">Satyalancana</button>
+            <button data-p="usulan">Usulan &amp; Status</button>
+          </div>
+        </div>
+        <div class="kpis" id="layKpis"></div>
+        <div class="card">
+          <div class="filters" id="layFilters">
+            <input id="layCari" placeholder="Cari nama / NIP" maxlength="60">
+            <select id="layFilter"></select>
+            <button class="btn ghost sm" id="btnLayExport" type="button">Unduh nominatif (Excel)</button>
+          </div>
+          <p class="hint" id="layNote"></p>
+          <div class="tbl-wrap"><table class="tbl" id="tblLay"></table></div>
         </div>
       </div>
 
