@@ -931,8 +931,30 @@
     }).catch(function (err) { toast(err.message); });
   }
 
+  function renderOtp(paused, until) {
+    var st = $('otpStatus');
+    st.textContent = paused ? '⚠ OTP sedang NONAKTIF sampai ' + until + '. Login hanya memakai password.' : '✓ OTP aktif. Setiap login memerlukan kode yang dikirim ke email pengguna.';
+    st.className = 'msg ' + (paused ? 'err' : 'ok');
+    show($('otpPauseRow'), !paused); show($('btnOtpResume'), paused);
+  }
+  $('btnOtpPause').addEventListener('click', function () {
+    var hrs = $('otpHours').value;
+    confirmModal('Nonaktifkan OTP sementara', [h('p', { text: 'Selama ' + $('otpHours').options[$('otpHours').selectedIndex].text + ', semua pengguna bisa masuk hanya dengan username dan password. OTP akan aktif kembali otomatis.' }),
+      h('p', { class: 'hint', text: 'Pastikan semua pengguna memakai password yang kuat. Tindakan ini tercatat di log audit.' })], 'Nonaktifkan', function () {
+      loading(true);
+      withToken('apiSetOtpPause', Number(hrs)).then(function (r) { renderOtp(r.paused, r.until); toast('OTP dinonaktifkan sampai ' + r.until); })
+        .catch(function (e) { toast(e.message); }).finally(function () { loading(false); });
+    }, true);
+  });
+  $('btnOtpResume').addEventListener('click', function () {
+    loading(true);
+    withToken('apiSetOtpPause', 0).then(function (r) { renderOtp(r.paused, r.until); toast('OTP aktif kembali.'); })
+      .catch(function (e) { toast(e.message); }).finally(function () { loading(false); });
+  });
+
   function loadConfig() {
     withToken('apiGetConfig').then(function (cfg) {
+      renderOtp(cfg.otpPaused, cfg.otpPausedUntil);
       var form = $('frmCfg');
       Object.keys(cfg).forEach(function (k) { if (form.elements[k]) form.elements[k].value = String(cfg[k]).toUpperCase() === 'TRUE' || String(cfg[k]).toUpperCase() === 'FALSE' ? String(cfg[k]).toUpperCase() : cfg[k]; });
       if (cfg.SESSION_MINUTES) IDLE_MINUTES = Number(cfg.SESSION_MINUTES) || 30;

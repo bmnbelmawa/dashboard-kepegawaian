@@ -89,7 +89,8 @@ var API_FUNCS = {
   apiGetImports: function (a) { return apiGetImports(a[0]); },
   apiGetConfig: function (a) { return apiGetConfig(a[0]); },
   apiSaveConfig: function (a) { return apiSaveConfig(a[0], a[1]); },
-  apiLogReport: function (a) { return apiLogReport(a[0], a[1], a[2]); }
+  apiLogReport: function (a) { return apiLogReport(a[0], a[1], a[2]); },
+  apiSetOtpPause: function (a) { return apiSetOtpPause(a[0], a[1]); }
 };
 
 function doPost(e) {
@@ -197,7 +198,11 @@ function apiLogin(username, password) {
     }
     cache.remove(failKey);
 
-    // OTP WAJIB: aplikasi dapat diakses dari internet (GitHub Pages), jadi password saja tidak cukup.
+    // OTP wajib, kecuali admin menonaktifkannya sementara (otomatis aktif kembali saat batas waktu habis).
+    if (otpPausedUntil_() > Date.now()) {
+      audit_(u.username, 'LOGIN_TANPA_OTP', 'OTP sedang dinonaktifkan sementara');
+      return startSession_(u);
+    }
     if (!u.email) throw userErr_('Akun ini belum memiliki email untuk kode verifikasi. Hubungi admin.');
     {
       var code = String(1000000 + (parseInt(randomToken_().slice(0, 8), 16) % 1000000)).slice(1);
@@ -446,7 +451,37 @@ function apiGetImports(token) {
 }
 
 function apiGetConfig(token) {
-  return guard_(token, ['ADMIN'], function () { return getConfig_(); });
+  return guard_(token, ['ADMIN'], function () {
+    var c = getConfig_();
+    var until = otpPausedUntil_();
+    c.otpPaused = until > Date.now();
+    c.otpPausedUntil = c.otpPaused ? fmtDateTime_(new Date(until)) : '';
+    return c;
+  });
+}
+
+/** Nonaktifkan OTP sementara (hours 1–72) atau aktifkan kembali sekarang (hours 0). Hanya ADMIN, tercatat di audit. */
+function apiSetOtpPause(token, hours) {
+  return guard_(token, ['ADMIN'], function (s) {
+    var hrs = Number(hours);
+    var props = PropertiesService.getScriptProperties();
+    if (!hrs) {
+      props.deleteProperty('OTP_OFF_UNTIL');
+      audit_(s.u, 'OTP_DIAKTIFKAN', 'OTP diaktifkan kembali');
+      return { paused: false, until: '' };
+    }
+    if (!(hrs >= 1 && hrs <= 72)) throw userErr_('Durasi 1–72 jam.');
+    var until = Date.now() + hrs * 3600000;
+    props.setProperty('OTP_OFF_UNTIL', String(until));
+    audit_(s.u, 'OTP_DINONAKTIFKAN', 'Selama ' + hrs + ' jam, sampai ' + fmtDateTime_(new Date(until)));
+    return { paused: true, until: fmtDateTime_(new Date(until)) };
+  });
+}
+
+function otpPausedUntil_() {
+  var v = Number(PropertiesService.getScriptProperties().getProperty('OTP_OFF_UNTIL') || 0);
+  if (v && v <= Date.now()) PropertiesService.getScriptProperties().deleteProperty('OTP_OFF_UNTIL');
+  return v;
 }
 
 function apiSaveConfig(token, cfg) {

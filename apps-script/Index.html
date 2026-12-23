@@ -193,6 +193,19 @@
           </form>
           <div id="cfgMsg" class="msg hidden"></div>
         </div>
+        <div class="card narrow">
+          <h3>Verifikasi OTP email</h3>
+          <p id="otpStatus" class="msg"></p>
+          <div class="row" id="otpPauseRow">
+            <select id="otpHours">
+              <option value="1">1 jam</option><option value="4">4 jam</option><option value="8">8 jam</option>
+              <option value="24" selected>24 jam</option><option value="72">72 jam (3 hari)</option>
+            </select>
+            <button class="btn danger sm" id="btnOtpPause" type="button">Nonaktifkan sementara</button>
+          </div>
+          <button class="btn primary sm hidden" id="btnOtpResume" type="button">Aktifkan OTP sekarang</button>
+          <p class="hint">Selama OTP nonaktif, login cukup dengan username dan password. OTP otomatis aktif kembali saat batas waktu habis. Setiap perubahan dan setiap login tanpa OTP tercatat di log audit.</p>
+        </div>
       </div>
 
       <!-- AKUN -->

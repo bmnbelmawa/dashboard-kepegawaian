@@ -43,7 +43,7 @@ Browser (GitHub Pages: index.html, app.js)  ──POST {fn,args}──▶  Apps 
 | Tanpa data di repo | Hanya kode. `.gitignore` menolak `*.xlsx`, `*.xls`, `*.csv`, `*.json` |
 | File Excel tidak diunggah | Dibaca di browser; hanya kolom yang dipetakan yang dikirim |
 | Minimisasi data | Database hanya menyimpan 18 kolom yang diperlukan |
-| Login berlapis | Password (HMAC-SHA256 + salt + pepper rahasia) **+ OTP email wajib** |
+| Login berlapis | Password (HMAC-SHA256 + salt + pepper rahasia) **+ OTP email wajib**. ADMIN dapat menonaktifkan OTP sementara (1–72 jam) dari Pengaturan; otomatis aktif kembali dan tercatat di log audit |
 | Anti tebak | Kunci akun 15 menit setelah 5x salah; jeda login global setelah 100 kegagalan per 10 menit |
 | Sesi | Token acak hanya di memori halaman (tanpa cookie/localStorage); habis bila 30 menit tidak aktif |
 | Hak akses dicek di server | ADMIN / PENGELOLA (NIP disamarkan) / PIMPINAN (agregat saja, kelompok < 3 orang disembunyikan) |
