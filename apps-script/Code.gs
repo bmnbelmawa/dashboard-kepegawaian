@@ -665,7 +665,7 @@ function buildOptions_(recs) {
 
 /** Nama jabatan tanpa jenjang dan tanpa keterangan unit ("... pada Subbagian X"). */
 function jabNama_(r) {
-  var s = String(r.jabatan || '').replace(/\s+pada\s+.*$/i, '');
+  var s = tidyJab_(r.jabatan).replace(/\s+pada\s+.*$/i, '');
   if (r.jenis_jabatan === 'Fungsional') s = s.replace(/\b(Ahli\s+(Utama|Madya|Muda|Pertama)|Penyelia|Mahir|Terampil|Pemula)\b/ig, '');
   s = s.replace(/[\s,\-–]+$/, '').replace(/\s+/g, ' ').trim();
   return s || UNKNOWN;
@@ -673,7 +673,7 @@ function jabNama_(r) {
 
 /** Nama jabatan lengkap (dengan jenjang) tanpa keterangan unit. */
 function jabFull_(r) {
-  return String(r.jabatan || '').replace(/\s+pada\s+.*$/i, '').replace(/\s+/g, ' ').trim() || UNKNOWN;
+  return tidyJab_(r.jabatan).replace(/\s+pada\s+.*$/i, '').trim() || UNKNOWN;
 }
 
 var JENJANG_ORDER = ['Ahli Pertama', 'Ahli Muda', 'Ahli Madya', 'Ahli Utama', 'Pemula', 'Terampil', 'Mahir', 'Penyelia'];
@@ -841,6 +841,9 @@ function classifyJabatan_(jenis, jabatan) {
   };
   var fung = /FUNGSIONAL|\bJF\b|\bJFT\b|AHLI (PERTAMA|MUDA|MADYA|UTAMA)|TERAMPIL|MAHIR|PENYELIA|PEMULA/;
   var pel = /FUNGSIONAL UMUM|\bJFU\b|PELAKSANA/;
+  // Nama jabatan yang memuat jenjang JF (mis. "Pengembang Teknologi Pembelajaran, Ahli Pertama") selalu Fungsional,
+  // walaupun kolom jenis jabatan di file sumber menulis lain.
+  if (JF_JENJANG_RE.test(T) && !level(T)) return 'Fungsional';
   if (J) {
     if (pel.test(J)) return 'Pelaksana';
     if (fung.test(J)) return 'Fungsional';
@@ -850,6 +853,18 @@ function classifyJabatan_(jenis, jabatan) {
   if (pel.test(T)) return 'Pelaksana';
   if (fung.test(T)) return 'Fungsional';
   return level(T) || 'Pelaksana';
+}
+
+var JF_JENJANG_RE = /\b(AHLI\s+(PERTAMA|MUDA|MADYA|UTAMA)|TERAMPIL|MAHIR|PENYELIA|PEMULA)\b/i;
+
+/** Rapikan nama jabatan: huruf kapital semua → Huruf Awal Kapital; koma sebelum jenjang dihapus. */
+function tidyJab_(s) {
+  s = String(s || '').replace(/\s*,\s*(?=(AHLI|TERAMPIL|MAHIR|PENYELIA|PEMULA)\b)/ig, ' ').replace(/\s+/g, ' ').trim();
+  if (s && s === s.toUpperCase() && /[A-Z]/.test(s)) {
+    var small = { DAN: 'dan', PADA: 'pada', DI: 'di', KE: 'ke', DARI: 'dari', YANG: 'yang', ATAU: 'atau' };
+    s = s.split(' ').map(function (w, i) { return i && small[w] ? small[w] : w.charAt(0) + w.slice(1).toLowerCase(); }).join(' ');
+  }
+  return s;
 }
 
 function normJenjang_(v) {
@@ -987,6 +1002,12 @@ function readRecords_() {
   for (var i = 1; i < v.length; i++) {
     var o = {};
     FIELDS.forEach(function (f) { var j = head.indexOf(f); o[f] = j >= 0 && v[i][j] != null ? String(v[i][j]) : ''; });
+    // Koreksi data lama: jabatan berjenjang JF yang terlanjur tersimpan sebagai Pelaksana
+    if (o.jenis_jabatan !== 'Fungsional' && JF_JENJANG_RE.test(o.jabatan) &&
+        ['JPT', 'Administrator', 'Pengawas'].indexOf(o.jenis_jabatan) < 0) {
+      o.jenis_jabatan = 'Fungsional';
+      if (!o.jenjang) o.jenjang = normJenjang_(o.jabatan);
+    }
     if (o.nama || o.nip) out.push(o);
   }
   return out;
