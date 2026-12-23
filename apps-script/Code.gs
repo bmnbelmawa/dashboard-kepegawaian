@@ -543,6 +543,42 @@ function jabKey_(s) {
     .replace(/[^a-z0-9]/g, '');
 }
 
+/** Petunjuk unit dari teks jabatan/unit kerja: PM = Subdit Penjaminan Mutu, TU = Subbag Tata Usaha. */
+function unitHint_(r) {
+  var t = [r.jabatan, r.unit_kerja, r.unor_induk].join(' ');
+  if (/penjaminan\s+mutu/i.test(t)) return 'PM';
+  if (/tata\s+usaha|\bsubbag(ian)?\s+tu\b/i.test(t)) return 'TU';
+  if (/kelompok\s+jabatan\s+fungsional/i.test(t)) return 'JF';
+  return '';
+}
+
+/** Susun data bagan per unit. Pegawai dengan petunjuk unit ditempatkan di unitnya; sisanya dialokasikan
+ *  otomatis mengisi kebutuhan unit sesuai urutan SK, kelebihan ke unit dengan kebutuhan terbesar. */
+function buildBagan_(map) {
+  var alokasi = 0, per = {}; // per[key][unitKode] = b
+  Object.keys(map).forEach(function (key) {
+    var m = map[key], units = [];
+    PETA_UNITS.forEach(function (u) { u.rows.forEach(function (row) { if (jabKey_(row[0]) === key) units.push({ kode: u.kode, k: row[3], b: 0 }); }); });
+    var pending = [];
+    m.pegawai.forEach(function (p) {
+      var u = units.filter(function (x) { return x.kode === p._unit; })[0] || (units.length === 1 ? units[0] : null);
+      if (u) u.b++; else pending.push(p);
+    });
+    pending.forEach(function () {
+      var u = units.filter(function (x) { return x.b < x.k; })[0] || units.slice().sort(function (a, b) { return b.k - a.k; })[0];
+      u.b++; alokasi++;
+    });
+    per[key] = {}; units.forEach(function (u) { per[key][u.kode] = u.b; });
+  });
+  var out = PETA_UNITS.map(function (u) {
+    return { kode: u.kode, nama: u.nama, rows: u.rows.map(function (row) {
+      var key = jabKey_(row[0]);
+      return { nama: row[0], kelas: row[1], bSk: row[2], k: row[3], b: (per[key] && per[key][u.kode]) || 0, head: !!row[4], level: row[4] || '' };
+    }) };
+  });
+  return { units: out, alokasi: alokasi };
+}
+
 function apiGetPetaJabatan(token) {
   return guard_(token, ROLES, function (s) {
     var cfg = getConfig_();
@@ -573,15 +609,19 @@ function apiGetPetaJabatan(token) {
     recs.forEach(function (r) {
       if (isAlihDaya_(r)) { alihDaya++; return; }
       var key = jabKey_(intiJabatan_(r.jabatan));
-      var p = { nama: r.nama, nip: mask ? maskNip_(r.nip) : r.nip, golongan: r.golongan, kelas: r.kelas_jabatan, jabatan: jabFull_(r), kedudukan: r.kedudukan };
+      var p = { nama: r.nama, nip: mask ? maskNip_(r.nip) : r.nip, golongan: r.golongan, kelas: r.kelas_jabatan, jabatan: jabFull_(r), kedudukan: r.kedudukan,
+        _unit: unitHint_(r) };
       if (map[key]) map[key].pegawai.push(p); else if (r.jabatan) outside.push(p);
     });
 
+    var bagan = buildBagan_(map), alokasi = bagan.alokasi;
+    outside.forEach(function (p) { delete p._unit; });
     var rows = order.map(function (k) {
       var m = map[k];
       var b = m.pegawai.length;
       var kelasBeda = m.pegawai.filter(function (p) { return p.kelas && Number(p.kelas) !== Number(m.kelas); }).length;
       m.pegawai.sort(function (a, c) { return a.nama.localeCompare(c.nama); });
+      m.pegawai.forEach(function (p) { delete p._unit; });
       return { nama: m.nama, kelas: m.kelas, jenis: m.jenis, kelompok: m.kelompok, k: m.k, b: b, selisih: b - m.k, bSk: m.bSk, units: m.units,
         kelasBeda: kelasBeda, pegawai: showNames ? m.pegawai : undefined };
     }).sort(function (a, c) {
@@ -596,6 +636,7 @@ function apiGetPetaJabatan(token) {
     return {
       sk: PETA_SK, rows: rows, perKelas: Object.keys(kelas).map(function (k) { return kelas[k]; }).sort(function (a, b) { return b.kelas - a.kelas; }),
       outside: showNames ? outside.sort(function (a, b) { return a.nama.localeCompare(b.nama); }) : undefined, outsideCount: outside.length, alihDaya: alihDaya,
+      bagan: bagan.units, alokasi: alokasi,
       pegawaiTotal: recs.length, filteredBelmawa: anyBel && recs.length !== all.length, showNames: showNames, masked: mask,
       dataPer: imp.length ? imp[imp.length - 1].waktu : ''
     };

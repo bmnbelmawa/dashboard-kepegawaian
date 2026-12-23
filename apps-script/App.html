@@ -604,6 +604,142 @@
       .catch(function (e) { toast(e.message); }).finally(function () { loading(false); });
   }
 
+  /* ---------- Bagan peta jabatan (SVG murni, bisa diunduh) ---------- */
+  var SVGNS = 'http://www.w3.org/2000/svg';
+  function sv(tag, attrs, text) {
+    var el = document.createElementNS(SVGNS, tag);
+    Object.keys(attrs || {}).forEach(function (k) { el.setAttribute(k, attrs[k]); });
+    if (text != null) el.textContent = text;
+    return el;
+  }
+  function selColor(x) { return x < 0 ? '#b3261e' : x > 0 ? '#8a5300' : '#0a7a33'; }
+
+  function renderBagan(d) {
+    var wrap = clear($('baganWrap'));
+    if (!d.bagan) return;
+    var U = {}; d.bagan.forEach(function (u) { U[u.kode] = u; });
+    var head = function (u) { return u.rows.filter(function (r) { return r.head; })[0]; };
+    var body = function (u) { return u.rows.filter(function (r) { return !r.head; }); };
+    $('baganNote').textContent = 'B = kondisi eksisting dari data pegawai' + (d.alokasi ? ' · ' + d.alokasi + ' pegawai yang unitnya tidak tercatat dialokasikan otomatis ke unit sesuai kebutuhan' : '') + ' · Sumber kebutuhan: Kepmen ' + d.sk.nomor;
+
+    var W = 1200, ROW = 19, F = 'Plus Jakarta Sans, Arial, sans-serif';
+    var svg = sv('svg', { xmlns: SVGNS, viewBox: '0 0 ' + W + ' 100', 'font-family': F, role: 'img', 'aria-label': 'Bagan peta jabatan Direktorat Pembelajaran dan Kemahasiswaan' });
+    svg.appendChild(sv('rect', { x: 0, y: 0, width: W, height: 100, fill: '#ffffff', id: 'bgRect' }));
+    var g = sv('g', { transform: 'translate(0,0)' }); svg.appendChild(g);
+
+    // Judul
+    g.appendChild(sv('text', { x: 20, y: 30, 'font-size': 18, 'font-weight': 700, fill: '#0b2e59' }, 'PETA JABATAN DIREKTORAT PEMBELAJARAN DAN KEMAHASISWAAN'));
+    g.appendChild(sv('text', { x: 20, y: 50, 'font-size': 11, fill: '#5b6675' }, 'Kebutuhan (K) sesuai Kepmen Diktisaintek ' + d.sk.nomor + ' · B = kondisi eksisting' + (d.dataPer ? ' (data ' + d.dataPer + ')' : '')));
+
+    function box(x, y, w, h, title, sub, hr) {
+      g.appendChild(sv('rect', { x: x, y: y, width: w, height: h, fill: '#0b2e59', rx: 4 }));
+      g.appendChild(sv('text', { x: x + w / 2, y: y + 17, 'text-anchor': 'middle', 'font-size': 11.5, 'font-weight': 700, fill: '#ffffff' }, title));
+      g.appendChild(sv('text', { x: x + w / 2, y: y + 33, 'text-anchor': 'middle', 'font-size': 10.5, fill: '#f2c14e' }, sub));
+      if (hr) {
+        var sel = hr.b - hr.k;
+        g.appendChild(sv('text', { x: x + w - 8, y: y + 33, 'text-anchor': 'end', 'font-size': 10, fill: sel < 0 ? '#ff9a92' : '#9be3b0' }, 'B ' + hr.b + ' / K ' + hr.k));
+      }
+    }
+    function table(x, y, w, title, rows) {
+      var cols = [{ t: 'No', w: 26, a: 'middle' }, { t: title, w: w - 26 - 40 - 36 - 36 - 40, a: 'start' }, { t: 'KLS', w: 40, a: 'middle' }, { t: 'B', w: 36, a: 'middle' }, { t: 'K', w: 36, a: 'middle' }, { t: '+/-', w: 40, a: 'middle' }];
+      var cx = [], acc = x; cols.forEach(function (c) { cx.push(acc); acc += c.w; });
+      var tot = { b: 0, k: 0 };
+      var cell = function (ci, yy, text, opt) {
+        opt = opt || {};
+        var c = cols[ci], tx = c.a === 'middle' ? cx[ci] + c.w / 2 : cx[ci] + 5;
+        g.appendChild(sv('text', { x: tx, y: yy + 13, 'text-anchor': c.a, 'font-size': opt.size || 10.5, 'font-weight': opt.bold ? 700 : 400, fill: opt.fill || '#1b2430' }, text));
+      };
+      g.appendChild(sv('rect', { x: x, y: y, width: w, height: ROW, fill: '#e9eef5' }));
+      cols.forEach(function (c, i) { cell(i, y, c.t, { bold: true }); });
+      rows.forEach(function (r, i) {
+        var yy = y + ROW * (i + 1), sel = r.b - r.k; tot.b += r.b; tot.k += r.k;
+        if (sel < 0) g.appendChild(sv('rect', { x: x, y: yy, width: w, height: ROW, fill: '#fdf1f0' }));
+        var name = r.nama.length > 46 ? r.nama.slice(0, 45) + '…' : r.nama;
+        cell(0, yy, String(i + 1)); cell(1, yy, name); cell(2, yy, String(r.kelas)); cell(3, yy, String(r.b)); cell(4, yy, String(r.k));
+        cell(5, yy, (sel > 0 ? '+' : '') + sel, { bold: true, fill: selColor(sel) });
+      });
+      var yT = y + ROW * (rows.length + 1);
+      g.appendChild(sv('rect', { x: x, y: yT, width: w, height: ROW, fill: '#f3f6fa' }));
+      cell(1, yT, 'Jumlah', { bold: true }); cell(3, yT, String(tot.b), { bold: true }); cell(4, yT, String(tot.k), { bold: true });
+      cell(5, yT, ((tot.b - tot.k) > 0 ? '+' : '') + (tot.b - tot.k), { bold: true, fill: selColor(tot.b - tot.k) });
+      var hT = ROW * (rows.length + 2);
+      g.appendChild(sv('rect', { x: x, y: y, width: w, height: hT, fill: 'none', stroke: '#9aa8b8', 'stroke-width': 1 }));
+      for (var i = 1; i < rows.length + 2; i++) g.appendChild(sv('line', { x1: x, y1: y + ROW * i, x2: x + w, y2: y + ROW * i, stroke: '#dde3ea', 'stroke-width': 1 }));
+      cx.slice(1).forEach(function (xx) { g.appendChild(sv('line', { x1: xx, y1: y, x2: xx, y2: y + hT, stroke: '#dde3ea', 'stroke-width': 1 })); });
+      return y + hT;
+    }
+    var line = function (x1, y1, x2, y2) { g.appendChild(sv('line', { x1: x1, y1: y1, x2: x2, y2: y2, stroke: '#0b2e59', 'stroke-width': 1.6 })); };
+
+    // Direktur
+    var dirH = head(U.DIR) || U.DIR.rows[0];
+    var dx = 330, dy = 72, dw = 420, bh = 40;
+    box(dx, dy, dw, bh, 'DIREKTUR PEMBELAJARAN DAN KEMAHASISWAAN', 'Kelas = ' + dirH.kelas, dirH);
+
+    // Rekapitulasi (kanan atas)
+    var jf = 0, jfK = 0, pl = 0, plK = 0;
+    [U.JF, U.PM, U.TU].forEach(function (u) { body(u).forEach(function (r) { if (/\b(Ahli|Terampil|Mahir|Penyelia|Pemula)\b/.test(r.nama)) { jf += r.b; jfK += r.k; } else { pl += r.b; plK += r.k; } }); });
+    var hp = head(U.PM), ht = head(U.TU);
+    var rek = [['JPT Pratama', dirH.b, dirH.k], ['Administrator', hp.b, hp.k], ['Pengawas', ht.b, ht.k], ['JF', jf, jfK], ['Pelaksana', pl, plK]];
+    rek.push(['Jumlah', rek.reduce(function (a, r) { return a + r[1]; }, 0), rek.reduce(function (a, r) { return a + r[2]; }, 0)]);
+    var rx = 920, ry = 18, rw = 260, rr = 17;
+    g.appendChild(sv('rect', { x: rx, y: ry, width: rw, height: rr, fill: '#e9eef5' }));
+    [['Rekapitulasi', rx + 6, 'start'], ['B', rx + 150, 'middle'], ['K', rx + 190, 'middle'], ['+/-', rx + 232, 'middle']].forEach(function (c) { g.appendChild(sv('text', { x: c[1], y: ry + 12.5, 'text-anchor': c[2], 'font-size': 10.5, 'font-weight': 700, fill: '#1b2430' }, c[0])); });
+    rek.forEach(function (r, i) {
+      var yy = ry + rr * (i + 1), sel = r[1] - r[2], last = i === rek.length - 1;
+      if (last) g.appendChild(sv('rect', { x: rx, y: yy, width: rw, height: rr, fill: '#f3f6fa' }));
+      [[r[0], rx + 6, 'start', '#1b2430'], [r[1], rx + 150, 'middle', '#1b2430'], [r[2], rx + 190, 'middle', '#1b2430'], [(sel > 0 ? '+' : '') + sel, rx + 232, 'middle', selColor(sel)]].forEach(function (c, j) {
+        g.appendChild(sv('text', { x: c[1], y: yy + 12.5, 'text-anchor': c[2], 'font-size': 10.5, 'font-weight': last || j === 3 ? 700 : 400, fill: c[3] }, String(c[0])));
+      });
+      g.appendChild(sv('line', { x1: rx, y1: yy, x2: rx + rw, y2: yy, stroke: '#dde3ea' }));
+    });
+    g.appendChild(sv('rect', { x: rx, y: ry, width: rw, height: rr * (rek.length + 1), fill: 'none', stroke: '#9aa8b8' }));
+
+    // Kelompok JF (kanan, di bawah garis Direktur)
+    var midX = dx + dw / 2, jfY = dy + bh + 60, jfX = 640, jfW = 540;
+    line(midX, dy + bh, midX, jfY + 10); line(midX, jfY + 10, jfX, jfY + 10);
+    var jfEnd = table(jfX, jfY, jfW, 'Kelompok Jabatan Fungsional', body(U.JF));
+
+    // Dua unit di bawah
+    var uY = Math.max(jfEnd, jfY + 40) + 50, ux1 = 20, ux2 = 640, uw = 540;
+    var busY = uY - 25;
+    line(midX, jfY + 10, midX, busY); line(ux1 + uw / 2, busY, ux2 + uw / 2, busY);
+    line(ux1 + uw / 2, busY, ux1 + uw / 2, uY); line(ux2 + uw / 2, busY, ux2 + uw / 2, uY);
+    box(ux1, uY, uw, bh, 'KEPALA SUBDIREKTORAT PENJAMINAN MUTU', 'Kelas = ' + hp.kelas, hp);
+    box(ux2, uY, uw, bh, 'KEPALA SUBBAGIAN TATA USAHA', 'Kelas = ' + ht.kelas, ht);
+    var e1 = table(ux1, uY + bh + 10, uw, 'Jabatan', body(U.PM));
+    var e2 = table(ux2, uY + bh + 10, uw, 'Jabatan', body(U.TU));
+    var H = Math.max(e1, e2) + 40;
+    g.appendChild(sv('text', { x: 20, y: H - 14, 'font-size': 9.5, fill: '#5b6675' }, 'Warna +/-: merah = kurang dari kebutuhan, hijau = sesuai, cokelat = melebihi. Baris berlatar merah muda = formasi belum terpenuhi. Dicetak dari Dashboard Kepegawaian.'));
+    svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
+    svg.querySelector('#bgRect').setAttribute('height', H);
+    svg.setAttribute('width', W); svg.setAttribute('height', H);
+    wrap.appendChild(svg);
+    S.baganSvg = svg;
+  }
+
+  function baganSvgText() { return new XMLSerializer().serializeToString(S.baganSvg); }
+  function downloadBlob(blob, name) {
+    var a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name;
+    document.body.appendChild(a); a.click(); a.remove(); setTimeout(function () { URL.revokeObjectURL(a.href); }, 4000);
+  }
+  function dateTag() { var d = new Date(); return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2); }
+  $('btnBaganSvg').addEventListener('click', function () {
+    if (!S.baganSvg) return;
+    downloadBlob(new Blob([baganSvgText()], { type: 'image/svg+xml' }), 'Peta_Jabatan_Belmawa_' + dateTag() + '.svg');
+  });
+  $('btnBaganPng').addEventListener('click', function () {
+    if (!S.baganSvg) return;
+    var w = Number(S.baganSvg.getAttribute('width')), hh = Number(S.baganSvg.getAttribute('height')), scale = 2;
+    var img = new Image();
+    img.onload = function () {
+      var cv = document.createElement('canvas'); cv.width = w * scale; cv.height = hh * scale;
+      var ctx = cv.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, cv.width, cv.height); ctx.drawImage(img, 0, 0, cv.width, cv.height);
+      cv.toBlob(function (b) { downloadBlob(b, 'Peta_Jabatan_Belmawa_' + dateTag() + '.png'); toast('Gambar peta jabatan diunduh.'); }, 'image/png');
+    };
+    img.onerror = function () { toast('Gagal membuat gambar. Coba unduh SVG.'); };
+    img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(baganSvgText());
+  });
+
   function statusOf(r) { return r.selisih < 0 ? 'kurang' : r.selisih > 0 ? 'lebih' : 'pas'; }
   function statusPill(r) {
     var st = statusOf(r);
@@ -669,6 +805,8 @@
     PETA_CHARTS.push(new Chart(cv2, { type: 'bar', options: o2, data: { labels: kk.map(function (k) { return 'Kelas ' + k; }), datasets: [
       { label: 'K (kebutuhan)', data: kk.map(function (k) { return kelasRows[k].k; }), backgroundColor: '#b6c4d6', borderRadius: 4, borderSkipped: 'start', maxBarThickness: 26 },
       { label: 'B (eksisting)', data: kk.map(function (k) { return kelasRows[k].b; }), backgroundColor: '#257de0', borderRadius: 4, borderSkipped: 'start', maxBarThickness: 26 }] } }));
+
+    renderBagan(d);
 
     // Tabel rincian
     var t = clear($('tblPeta'));

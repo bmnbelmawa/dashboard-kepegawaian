@@ -138,6 +138,16 @@
           <select id="petaStatus"><option value="">Semua status</option><option value="kurang">Belum terpenuhi</option><option value="pas">Terpenuhi</option><option value="lebih">Melebihi kebutuhan</option></select>
           <input id="petaCari" placeholder="Cari nama jabatan / pegawai" maxlength="60">
         </div>
+        <div class="card">
+          <div class="card-h">
+            <div><h3 style="margin:0">Bagan peta jabatan</h3><div class="hint" id="baganNote"></div></div>
+            <div class="row">
+              <button class="btn ghost sm" id="btnBaganPng" type="button">Unduh gambar (PNG)</button>
+              <button class="btn ghost sm" id="btnBaganSvg" type="button">Unduh SVG</button>
+            </div>
+          </div>
+          <div class="bagan-wrap" id="baganWrap"></div>
+        </div>
         <div class="grid">
           <div class="chart-card wide">
             <div class="chart-h"><div><h4>Kebutuhan vs kondisi eksisting per jabatan</h4><div class="sub" id="petaChartSub">Diurutkan menurut kelompok dan kelas jabatan</div></div></div>
