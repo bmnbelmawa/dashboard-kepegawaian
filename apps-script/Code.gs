@@ -564,6 +564,10 @@ function computeDashboard_(recs, now, cfg) {
       masaKerja: mkBins,
       masaKerjaUnknown: mkUnknown,
       kedudukan: sortedDesc_(countBy_(recs.filter(function (r) { return r.kedudukan; }), 'kedudukan')),
+      jabFungsional: topN_(sortedDesc_(countJab_(recs, 'Fungsional')), 20),
+      jabPelaksana: topN_(sortedDesc_(countJab_(recs, 'Pelaksana')), 20),
+      jenjang: ordered_(countBy_(recs.filter(function (r) { return r.jenis_jabatan === 'Fungsional' && r.jenjang; }), 'jenjang'),
+        ['Ahli Utama', 'Ahli Madya', 'Ahli Muda', 'Ahli Pertama', 'Penyelia', 'Mahir', 'Terampil', 'Pemula']),
       lamaJabatan: jabBins.map(function (b) { return { label: b.label, value: b.value }; }),
       kelasJabatan: kelasArr,
       pensiunPerTahun: Object.keys(pensiunPerTahun).map(function (k) { return { label: k, value: pensiunPerTahun[k] }; })
@@ -626,6 +630,11 @@ function applyFilters_(recs, f) {
     if (f.pendidikan && r.pendidikan !== f.pendidikan) return false;
     if (f.kedudukan && r.kedudukan !== f.kedudukan) return false;
     if (f.eselon1 && r.eselon1 !== f.eselon1) return false;
+    if (f.jab) {
+      var sp = String(f.jab).split('::');
+      if (r.jenis_jabatan !== sp[0] || jabNama_(r) !== sp[1]) return false;
+    }
+    if (f.jenjang && r.jenjang !== f.jenjang) return false;
     if (f.satker && r.satker !== f.satker) return false;
     if (f.ruang) {
       var g = r.golongan || '';
@@ -644,10 +653,27 @@ function buildOptions_(recs) {
     jenis_jabatan: JJ_ORDER.concat([UNKNOWN]).filter(function (s) { return uniq('jenis_jabatan').indexOf(s) >= 0; }),
     pendidikan: PEND_ORDER.concat([UNKNOWN]).filter(function (s) { return uniq('pendidikan').indexOf(s) >= 0; }),
     kedudukan: uniq('kedudukan').sort(),
+    jabFungsional: uniqJab_(recs, 'Fungsional'),
+    jabPelaksana: uniqJab_(recs, 'Pelaksana'),
+    jenjang: ['Ahli Utama', 'Ahli Madya', 'Ahli Muda', 'Ahli Pertama', 'Penyelia', 'Mahir', 'Terampil', 'Pemula'].filter(function (j) { return uniq('jenjang').indexOf(j) >= 0; }),
     eselon1: uniq('eselon1').sort(),
     satker: uniq('satker').sort(),
     ruang: ['I', 'II', 'III', 'IV', 'PPPK']
   };
+}
+
+/** Nama jabatan tanpa jenjang dan tanpa keterangan unit ("... pada Subbagian X"). */
+function jabNama_(r) {
+  var s = String(r.jabatan || '').replace(/\s+pada\s+.*$/i, '');
+  if (r.jenis_jabatan === 'Fungsional') s = s.replace(/\b(Ahli\s+(Utama|Madya|Muda|Pertama)|Penyelia|Mahir|Terampil|Pemula)\b/ig, '');
+  s = s.replace(/[\s,\-–]+$/, '').replace(/\s+/g, ' ').trim();
+  return s || UNKNOWN;
+}
+
+function uniqJab_(recs, jenis) {
+  var o = {};
+  recs.forEach(function (r) { if (r.jenis_jabatan === jenis && r.jabatan) o[jabNama_(r)] = 1; });
+  return Object.keys(o).sort();
 }
 
 function maskLists_(lists, role, cfg) {
@@ -1001,10 +1027,15 @@ function ordered_(counts, order) {
   return out;
 }
 function sortedDesc_(counts) { return Object.keys(counts).map(function (k) { return { label: k, value: counts[k] }; }).sort(function (a, b) { return b.value - a.value; }); }
+function countJab_(recs, jenis) {
+  var o = {};
+  recs.forEach(function (r) { if (r.jenis_jabatan === jenis && r.jabatan) { var k = jabNama_(r); o[k] = (o[k] || 0) + 1; } });
+  return o;
+}
 function topN_(arr, n) {
   if (arr.length <= n) return arr;
   var rest = arr.slice(n - 1).reduce(function (s, x) { return s + x.value; }, 0);
-  return arr.slice(0, n - 1).concat([{ label: 'Lainnya (' + (arr.length - n + 1) + ' unit)', value: rest }]);
+  return arr.slice(0, n - 1).concat([{ label: 'Lainnya (' + (arr.length - n + 1) + ' kategori)', value: rest }]);
 }
 function isTrue_(v) { return v === true || String(v).toUpperCase() === 'TRUE'; }
 function pad2_(n) { return ('0' + n).slice(-2); }

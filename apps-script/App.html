@@ -164,13 +164,38 @@
         sel.value = S.filters[key] || '';
         if (key === 'kedudukan') show(sel, (m.options.kedudukan || []).length > 0);
       };
-      ['eselon1', 'satker', 'unit', 'status', 'kedudukan', 'jenis_jabatan', 'ruang'].forEach(fill);
+      ['eselon1', 'satker', 'unit', 'status', 'kedudukan', 'jenis_jabatan', 'ruang', 'jenjang'].forEach(fill);
+      fillJab(m.options);
+      show(document.querySelector('#filters select[data-f="jenjang"]'), (m.options.jenjang || []).length > 0);
       ['eselon1', 'satker'].forEach(function (k) { var sel = document.querySelector('#filters select[data-f="' + k + '"]'); show(sel, (m.options[k] || []).length > 1); });
     }).catch(function (err) { toast(err.message); });
   }
 
+  /** Dropdown jabatan: dikelompokkan Fungsional / Pelaksana, nilai = "Jenis::Nama jabatan". */
+  function fillJab(opts) {
+    var sel = document.querySelector('#filters select[data-f="jab"]');
+    var first = sel.options[0]; clear(sel); sel.appendChild(first);
+    var add = function (jenis, list) {
+      if (!list || !list.length) return;
+      var g = h('optgroup', { label: 'Jabatan ' + jenis });
+      list.forEach(function (n) { g.appendChild(h('option', { value: jenis + '::' + n, text: n })); });
+      sel.appendChild(g);
+    };
+    add('Fungsional', opts.jabFungsional); add('Pelaksana', opts.jabPelaksana);
+    sel.value = S.filters.jab || '';
+    show(sel, ((opts.jabFungsional || []).length + (opts.jabPelaksana || []).length) > 0);
+  }
+
   document.querySelectorAll('#filters select').forEach(function (sel) {
-    sel.addEventListener('change', function () { S.filters[sel.getAttribute('data-f')] = sel.value; loadDashboard(); });
+    sel.addEventListener('change', function () {
+      var key = sel.getAttribute('data-f');
+      S.filters[key] = sel.value;
+      // Memilih jabatan tertentu otomatis menyesuaikan filter jenis jabatan
+      if (key === 'jab' && sel.value) { var jj = sel.value.split('::')[0]; S.filters.jenis_jabatan = jj; document.querySelector('#filters select[data-f="jenis_jabatan"]').value = jj; }
+      if (key === 'jenis_jabatan' && S.filters.jab && S.filters.jab.split('::')[0] !== sel.value) { S.filters.jab = ''; document.querySelector('#filters select[data-f="jab"]').value = ''; }
+      loadDashboard();
+      if (!$('tab-list').classList.contains('hidden')) loadList();
+    });
   });
   $('btnReset').addEventListener('click', function () {
     S.filters = {}; document.querySelectorAll('#filters select').forEach(function (s) { s.value = ''; }); loadDashboard();
@@ -311,6 +336,11 @@
     if (av.pendidikan) bar(pendBox, c.pendidikan);
 
     if (av.kedudukan) bar(card('Kedudukan', null, c.kedudukan), c.kedudukan, { horizontal: true });
+    if (c.jabFungsional && c.jabFungsional.length) bar(card('Jabatan fungsional', 'Per nama jabatan, semua jenjang' + (c.jabFungsional.length >= 20 ? ' · 19 terbanyak + lainnya' : ''), c.jabFungsional,
+      { wide: true, height: Math.max(200, c.jabFungsional.length * 26 + 40) }), c.jabFungsional, { horizontal: true });
+    if (c.jenjang && c.jenjang.length) bar(card('Jenjang jabatan fungsional', null, c.jenjang), c.jenjang);
+    if (c.jabPelaksana && c.jabPelaksana.length) bar(card('Jabatan pelaksana', 'Per nama jabatan' + (c.jabPelaksana.length >= 20 ? ' · 19 terbanyak + lainnya' : ''), c.jabPelaksana,
+      { wide: true, height: Math.max(200, c.jabPelaksana.length * 26 + 40) }), c.jabPelaksana, { horizontal: true });
     if (av.kelas_jabatan) bar(card('Kelas jabatan', null, c.kelasJabatan, { height: Math.max(220, c.kelasJabatan.length * 26 + 40) }), c.kelasJabatan, { horizontal: true });
     if (av.tmt_jabatan) bar(card('Lama menduduki jabatan', 'Sejak TMT jabatan', c.lamaJabatan), c.lamaJabatan);
 
