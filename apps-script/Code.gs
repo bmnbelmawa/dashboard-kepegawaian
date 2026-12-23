@@ -490,7 +490,8 @@ function apiSetOtpPause(token, hours) {
 
 function otpPausedUntil_() {
   var v = Number(PropertiesService.getScriptProperties().getProperty('OTP_OFF_UNTIL') || 0);
-  if (v && v <= Date.now()) PropertiesService.getScriptProperties().deleteProperty('OTP_OFF_UNTIL');
+  if (v && v <= Date.now()) { PropertiesService.getScriptProperties().deleteProperty('OTP_OFF_UNTIL'); return 0; }
+  if (v > Date.now() + 24 * 3600000) { v = Date.now() + 24 * 3600000; PropertiesService.getScriptProperties().setProperty('OTP_OFF_UNTIL', String(v)); } // batas maksimal 24 jam
   return v;
 }
 
