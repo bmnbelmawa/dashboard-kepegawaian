@@ -90,7 +90,8 @@ var API_FUNCS = {
   apiGetConfig: function (a) { return apiGetConfig(a[0]); },
   apiSaveConfig: function (a) { return apiSaveConfig(a[0], a[1]); },
   apiLogReport: function (a) { return apiLogReport(a[0], a[1], a[2]); },
-  apiSetOtpPause: function (a) { return apiSetOtpPause(a[0], a[1]); }
+  apiSetOtpPause: function (a) { return apiSetOtpPause(a[0], a[1]); },
+  apiGetPetaJabatan: function (a) { return apiGetPetaJabatan(a[0]); }
 };
 
 function doPost(e) {
@@ -501,6 +502,102 @@ function apiSaveConfig(token, cfg) {
     });
     audit_(s.u, 'UBAH_PENGATURAN', changed.join(', '));
     return getConfig_();
+  });
+}
+
+/* =========================================================================
+ * PETA JABATAN — Kepmen Diktisaintek Nomor 181/M/KEP/2026 (12 Agustus 2026),
+ * Lampiran F.2 Direktorat Pembelajaran dan Kemahasiswaan.
+ * Kolom: [nama jabatan, kelas, B (bezetting menurut SK), K (kebutuhan)]
+ * ========================================================================= */
+var PETA_SK = { nomor: '181/M/KEP/2026', tanggal: '12 Agustus 2026', unitKerja: 'Direktorat Pembelajaran dan Kemahasiswaan' };
+var PETA_UNITS = [
+  { kode: 'DIR', nama: 'Direktur (jabatan pimpinan)', rows: [['Direktur Pembelajaran dan Kemahasiswaan', 15, 1, 1, 'JPT']] },
+  { kode: 'JF', nama: 'Kelompok Jabatan Fungsional', rows: [
+    ['Analis Kebijakan Ahli Madya', 12, 2, 4], ['Pengembang Teknologi Pembelajaran Ahli Madya', 12, 0, 1], ['Perencana Ahli Madya', 12, 0, 1],
+    ['Analis Kebijakan Ahli Muda', 10, 2, 6], ['Pengembang Teknologi Pembelajaran Ahli Muda', 10, 3, 3], ['Analis Pengelolaan Keuangan APBN Ahli Muda', 10, 0, 1],
+    ['Analis Kerja Sama Ahli Muda', 10, 0, 2], ['Perencana Ahli Muda', 10, 0, 2], ['Pranata Komputer Ahli Muda', 9, 1, 1],
+    ['Pranata Komputer Ahli Pertama', 8, 1, 1], ['Analis Pengelolaan Keuangan APBN Ahli Pertama', 8, 0, 3], ['Analis Kebijakan Ahli Pertama', 8, 1, 3],
+    ['Pengembang Teknologi Pembelajaran Ahli Pertama', 8, 3, 4], ['Perencana Ahli Pertama', 8, 2, 2], ['Analis Kerja Sama Ahli Pertama', 8, 0, 3]] },
+  { kode: 'PM', nama: 'Subdirektorat Penjaminan Mutu', rows: [
+    ['Kepala Subdirektorat Penjaminan Mutu', 12, 1, 1, 'Administrator'],
+    ['Analis Kebijakan Ahli Muda', 10, 1, 3], ['Analis Kebijakan Ahli Pertama', 8, 0, 2], ['Pranata Komputer Ahli Pertama', 8, 1, 1],
+    ['Pengembang Teknologi Pembelajaran Ahli Pertama', 8, 0, 1], ['Penelaah Teknis Kebijakan', 7, 4, 5], ['Penata Layanan Operasional', 7, 2, 2],
+    ['Pengolah Data dan Informasi', 6, 8, 12], ['Pengelola Layanan Operasional', 6, 1, 1], ['Pengadministrasi Perkantoran', 5, 6, 6],
+    ['Operator Layanan Operasional', 5, 0, 1]] },
+  { kode: 'TU', nama: 'Subbagian Tata Usaha', rows: [
+    ['Kepala Subbagian Tata Usaha', 9, 1, 1, 'Pengawas'],
+    ['Pranata Keuangan APBN Mahir', 8, 1, 4], ['Analis Anggaran Ahli Pertama', 8, 0, 1], ['Analis SDM Aparatur Ahli Pertama', 8, 0, 1],
+    ['Pranata SDM Aparatur Penyelia', 8, 0, 1], ['Arsiparis Ahli Pertama', 8, 0, 1], ['Arsiparis Penyelia', 8, 0, 2],
+    ['Pranata Keuangan APBN Terampil', 7, 1, 3], ['Pranata SDM Aparatur Mahir', 7, 0, 2], ['Arsiparis Mahir', 7, 0, 1],
+    ['Penata Laksana Barang Terampil', 7, 1, 1], ['Penelaah Teknis Kebijakan', 7, 16, 17], ['Penata Layanan Operasional', 7, 4, 4],
+    ['Pranata SDM Aparatur Terampil', 6, 0, 3], ['Arsiparis Terampil', 6, 1, 1], ['Pengolah Data dan Informasi', 6, 5, 9],
+    ['Pengelola Layanan Operasional', 6, 3, 5], ['Pengelola Keprotokolan', 6, 0, 1], ['Pengadministrasi Perkantoran', 5, 15, 15],
+    ['Operator Layanan Operasional', 5, 0, 1], ['Pengelola Umum Operasional', 1, 1, 1]] }
+];
+
+/** Kunci pencocokan nama jabatan: abaikan huruf besar/kecil, tanda baca, "pada <unit>", dan SDM = Sumber Daya Manusia. */
+function jabKey_(s) {
+  return String(s || '').toLowerCase().replace(/\s+pada\s+.*$/, '')
+    .replace(/sumber\s+daya\s+manusia/g, 'sdm').replace(/anggaran pendapatan dan belanja negara/g, 'apbn')
+    .replace(/[^a-z0-9]/g, '');
+}
+
+function apiGetPetaJabatan(token) {
+  return guard_(token, ROLES, function (s) {
+    var cfg = getConfig_();
+    var all = readRecords_();
+    // Hanya pegawai Direktorat Belmawa bila data memuat beberapa satker
+    var isBel = function (r) { return /pembelajaran dan kemahasiswaan|belmawa/i.test([r.satker, r.eselon1, r.unit_kerja, r.unor_induk].join(' ')); };
+    var anyBel = all.some(isBel);
+    var recs = anyBel ? all.filter(isBel) : all;
+    var showNames = s.r !== 'PIMPINAN';
+    var mask = s.r !== 'ADMIN' && isTrue_(cfg.MASK_NIP_PENGELOLA);
+
+    // Gabungkan kebutuhan per jabatan (lintas unit)
+    var map = {}, order = [];
+    PETA_UNITS.forEach(function (u) {
+      u.rows.forEach(function (row) {
+        var k = jabKey_(row[0]);
+        if (!map[k]) {
+          var jenis = row[4] || (JF_JENJANG_RE.test(row[0]) ? 'Fungsional' : 'Pelaksana');
+          map[k] = { nama: row[0], kelas: row[1], jenis: jenis, kelompok: row[4] ? 'Struktural' : jenis, k: 0, bSk: 0, units: [], pegawai: [] };
+          order.push(k);
+        }
+        map[k].k += row[3]; map[k].bSk += row[2];
+        map[k].units.push({ unit: u.nama, k: row[3], b: row[2] });
+      });
+    });
+
+    var outside = [];
+    recs.forEach(function (r) {
+      var key = jabKey_(tidyJab_(r.jabatan));
+      var p = { nama: r.nama, nip: mask ? maskNip_(r.nip) : r.nip, golongan: r.golongan, kelas: r.kelas_jabatan, jabatan: jabFull_(r), kedudukan: r.kedudukan };
+      if (map[key]) map[key].pegawai.push(p); else if (r.jabatan) outside.push(p);
+    });
+
+    var rows = order.map(function (k) {
+      var m = map[k];
+      var b = m.pegawai.length;
+      var kelasBeda = m.pegawai.filter(function (p) { return p.kelas && Number(p.kelas) !== Number(m.kelas); }).length;
+      m.pegawai.sort(function (a, c) { return a.nama.localeCompare(c.nama); });
+      return { nama: m.nama, kelas: m.kelas, jenis: m.jenis, kelompok: m.kelompok, k: m.k, b: b, selisih: b - m.k, bSk: m.bSk, units: m.units,
+        kelasBeda: kelasBeda, pegawai: showNames ? m.pegawai : undefined };
+    }).sort(function (a, c) {
+      var g = ['Struktural', 'Fungsional', 'Pelaksana'];
+      return g.indexOf(a.kelompok) - g.indexOf(c.kelompok) || c.kelas - a.kelas || a.nama.localeCompare(c.nama);
+    });
+
+    var kelas = {};
+    rows.forEach(function (r) { var o = kelas[r.kelas] = kelas[r.kelas] || { kelas: r.kelas, k: 0, b: 0 }; o.k += r.k; o.b += r.b; });
+    audit_(s.u, 'LIHAT_PETA_JABATAN', showNames ? 'dengan nama' : 'agregat');
+    var imp = readImports_();
+    return {
+      sk: PETA_SK, rows: rows, perKelas: Object.keys(kelas).map(function (k) { return kelas[k]; }).sort(function (a, b) { return b.kelas - a.kelas; }),
+      outside: showNames ? outside.sort(function (a, b) { return a.nama.localeCompare(b.nama); }) : undefined, outsideCount: outside.length,
+      pegawaiTotal: recs.length, filteredBelmawa: anyBel && recs.length !== all.length, showNames: showNames, masked: mask,
+      dataPer: imp.length ? imp[imp.length - 1].waktu : ''
+    };
   });
 }
 

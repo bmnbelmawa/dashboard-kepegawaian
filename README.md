@@ -53,6 +53,9 @@ Browser (GitHub Pages: index.html, app.js)  ──POST {fn,args}──▶  Apps 
 
 **Wajib dijaga pemilik:** jangan bagikan Spreadsheet database maupun proyek Apps Script ke siapa pun, aktifkan verifikasi 2 langkah di akun Google pemilik, dan nonaktifkan akun aplikasi pegawai yang pindah atau berhenti.
 
+## Peta Jabatan
+Tab **Peta Jabatan** membandingkan kebutuhan (K) menurut Kepmen Diktisaintek Nomor 181/M/KEP/2026 (Lampiran F.2, Direktorat Pembelajaran dan Kemahasiswaan) dengan kondisi eksisting (B), yaitu pegawai di data terakhir yang jabatannya sesuai. Tab ini menampilkan grafik per jabatan dan per kelas, status kurang/terpenuhi/lebih, nama pegawai per jabatan (ADMIN/PENGELOLA), dan daftar pegawai yang jabatannya di luar peta. Data K disimpan di `PETA_UNITS` pada `apps-script/Code.gs`.
+
 ## Cetak laporan
 Tombol **PDF** dan **Word** di dashboard menyusun laporan sesuai filter aktif: ringkasan, grafik, dan tabel angka. Peran ADMIN dan PENGELOLA bisa menambahkan daftar nama pensiun dan proyeksi KP. Laporan dibuat di browser, tidak disimpan di server, diberi tanda **RAHASIA**, dan setiap cetak tercatat di log audit (`CETAK_LAPORAN`).
 

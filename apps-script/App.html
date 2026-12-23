@@ -106,7 +106,7 @@
     S.token = null; S.user = null; S.meta = null; S.wb = null; S.parsed = null;
     destroyCharts();
     ['kpis', 'charts', 'lists', 'quality', 'tblList', 'tblUsers', 'tblAudit', 'tblImports', 'tblMap', 'printArea'].forEach(function (id) { clear($(id)); });
-    S.lastDash = null; S.cards = [];
+    S.lastDash = null; S.cards = []; S.peta = null; ['petaKpis', 'tblPeta', 'tblPetaOut', 'petaChartBox', 'petaKelasBox'].forEach(function (id) { clear($(id)); });
     show($('scrApp'), false); show($('scrLogin'), true); resetAuthForms();
     closeModal();
     if (reason) msg($('authMsg'), reason, '');
@@ -141,6 +141,7 @@
     document.querySelectorAll('#tabs button').forEach(function (b) { b.classList.toggle('active', b.getAttribute('data-tab') === name); });
     document.querySelectorAll('.tab').forEach(function (t) { show(t, t.id === 'tab-' + name); });
     if (name === 'dash' && S.dashDirty && S.token) loadDashboard();
+    if (name === 'peta') loadPeta();
     if (name === 'import') loadImports();
     if (name === 'users') loadUsers();
     if (name === 'audit') loadAudit();
@@ -589,6 +590,123 @@
         toast('Laporan Word diunduh: ' + name);
       });
     });
+  }
+
+  /* ================= PETA JABATAN ================= */
+  var PETA_CHARTS = [];
+  $('btnPetaRefresh').addEventListener('click', loadPeta);
+  ['petaKelompok', 'petaStatus'].forEach(function (id) { $(id).addEventListener('change', renderPeta); });
+  $('petaCari').addEventListener('input', function () { clearTimeout(S.petaT); S.petaT = setTimeout(renderPeta, 250); });
+
+  function loadPeta() {
+    loading(true);
+    withToken('apiGetPetaJabatan').then(function (d) { S.peta = d; renderPeta(); })
+      .catch(function (e) { toast(e.message); }).finally(function () { loading(false); });
+  }
+
+  function statusOf(r) { return r.selisih < 0 ? 'kurang' : r.selisih > 0 ? 'lebih' : 'pas'; }
+  function statusPill(r) {
+    var st = statusOf(r);
+    var txt = st === 'kurang' ? '▼ Kurang ' + (-r.selisih) : st === 'lebih' ? '▲ Lebih ' + r.selisih : '✓ Terpenuhi';
+    return h('span', { class: 'st ' + st, text: txt });
+  }
+
+  function renderPeta() {
+    var d = S.peta; if (!d) return;
+    $('petaSk').textContent = 'Sesuai Keputusan Menteri Nomor ' + d.sk.nomor + ' tanggal ' + d.sk.tanggal + ' · Kondisi eksisting dari data pegawai' +
+      (d.dataPer ? ' impor ' + d.dataPer : '') + ' (' + fmt(d.pegawaiTotal) + ' pegawai' + (d.filteredBelmawa ? ' Direktorat Belmawa' : '') + ')';
+    var kel = $('petaKelompok').value, stF = $('petaStatus').value, q = $('petaCari').value.trim().toLowerCase();
+    var rows = d.rows.filter(function (r) {
+      if (kel && r.kelompok !== kel) return false;
+      if (stF && statusOf(r) !== stF) return false;
+      if (q) {
+        var hay = (r.nama + ' ' + (r.pegawai || []).map(function (p) { return p.nama + ' ' + p.nip; }).join(' ')).toLowerCase();
+        if (hay.indexOf(q) < 0) return false;
+      }
+      return true;
+    });
+
+    // KPI (mengikuti filter kelompok, tidak terpengaruh filter status/cari)
+    var base = d.rows.filter(function (r) { return !kel || r.kelompok === kel; });
+    var sum = function (arr, f) { return arr.reduce(function (a, r) { return a + f(r); }, 0); };
+    var K = sum(base, function (r) { return r.k; }), B = sum(base, function (r) { return Math.min(r.b, r.k); });
+    var kurang = sum(base, function (r) { return Math.max(0, r.k - r.b); }), lebih = sum(base, function (r) { return Math.max(0, r.b - r.k); });
+    var pas = base.filter(function (r) { return r.b >= r.k; }).length;
+    var tile = function (label, val, sub, cls) { return h('div', { class: 'kpi' }, h('div', { class: 'k-label', text: label }), h('div', { class: 'k-val', text: val }), h('div', { class: 'k-sub ' + (cls || ''), text: sub || '' })); };
+    append(clear($('petaKpis')), [
+      tile('Kebutuhan (K)', fmt(K), base.length + ' jabatan' + (kel ? ' ' + kel.toLowerCase() : '')),
+      tile('Kondisi eksisting (B)', fmt(sum(base, function (r) { return r.b; })), 'pegawai yang jabatannya sesuai peta'),
+      tile('Keterisian', K ? Math.round(B / K * 100) + '%' : '—', fmt(B) + ' dari ' + fmt(K) + ' formasi terisi'),
+      tile('Kekurangan', fmt(kurang), kurang ? '▼ formasi belum terisi' : 'Tidak ada', kurang ? 'status-warn' : ''),
+      tile('Kelebihan', fmt(lebih), lebih ? '▲ melebihi kebutuhan' : 'Tidak ada'),
+      tile('Jabatan terpenuhi', pas + ' / ' + base.length, base.length ? Math.round(pas / base.length * 100) + '% jabatan' : '')
+    ]);
+
+    // Grafik
+    PETA_CHARTS.forEach(function (c) { try { c.destroy(); } catch (e) {} }); PETA_CHARTS = [];
+    var box = clear($('petaChartBox'));
+    box.style.height = Math.max(160, rows.length * 34 + 60) + 'px';
+    $('petaChartSub').textContent = rows.length + ' jabatan · diurutkan menurut kelompok dan kelas jabatan';
+    if (rows.length) {
+      var cv = h('canvas', { role: 'img', 'aria-label': 'Kebutuhan dan kondisi eksisting per jabatan' }); box.appendChild(cv);
+      var o = baseOpts(true); o.interaction = { mode: 'index', intersect: false, axis: 'y' };
+      o.plugins.tooltip.displayColors = true;
+      o.plugins.tooltip.callbacks.label = function (ctx) { return ctx.dataset.label + ': ' + fmt(ctx.parsed.x); };
+      o.plugins.tooltip.callbacks.afterBody = function (items) { var r = rows[items[0].dataIndex]; return r.selisih < 0 ? 'Kurang ' + (-r.selisih) : r.selisih > 0 ? 'Lebih ' + r.selisih : 'Terpenuhi'; };
+      o.scales.y.ticks.callback = function (v) { var r = rows[v]; var l = r.nama + ' (' + r.kelas + ')'; return l.length > 48 ? l.slice(0, 47) + '…' : l; };
+      PETA_CHARTS.push(new Chart(cv, { type: 'bar', options: o, data: { labels: rows.map(function (r) { return r.nama + ' (kelas ' + r.kelas + ')'; }), datasets: [
+        { label: 'K (kebutuhan)', data: rows.map(function (r) { return r.k; }), backgroundColor: '#b6c4d6', borderRadius: 4, borderSkipped: 'start', maxBarThickness: 12, categoryPercentage: .8, barPercentage: .9 },
+        { label: 'B (eksisting)', data: rows.map(function (r) { return r.b; }), backgroundColor: '#257de0', borderRadius: 4, borderSkipped: 'start', maxBarThickness: 12, categoryPercentage: .8, barPercentage: .9 }] } }));
+    }
+    var kb = clear($('petaKelasBox'));
+    var kelasRows = {};
+    base.forEach(function (r) { var o2 = kelasRows[r.kelas] = kelasRows[r.kelas] || { k: 0, b: 0 }; o2.k += r.k; o2.b += r.b; });
+    var kk = Object.keys(kelasRows).map(Number).sort(function (a, b) { return b - a; });
+    var cv2 = h('canvas', { role: 'img', 'aria-label': 'Kebutuhan dan kondisi eksisting per kelas jabatan' }); kb.appendChild(cv2);
+    var o2 = baseOpts(false); o2.interaction = { mode: 'index', intersect: false }; o2.plugins.tooltip.displayColors = true;
+    o2.plugins.tooltip.callbacks.label = function (ctx) { return ctx.dataset.label + ': ' + fmt(ctx.parsed.y); };
+    PETA_CHARTS.push(new Chart(cv2, { type: 'bar', options: o2, data: { labels: kk.map(function (k) { return 'Kelas ' + k; }), datasets: [
+      { label: 'K (kebutuhan)', data: kk.map(function (k) { return kelasRows[k].k; }), backgroundColor: '#b6c4d6', borderRadius: 4, borderSkipped: 'start', maxBarThickness: 26 },
+      { label: 'B (eksisting)', data: kk.map(function (k) { return kelasRows[k].b; }), backgroundColor: '#257de0', borderRadius: 4, borderSkipped: 'start', maxBarThickness: 26 }] } }));
+
+    // Tabel rincian
+    var t = clear($('tblPeta'));
+    var cols = ['Kelas', 'Jabatan', 'Kelompok', 'K', 'B', 'Status', 'B (SK)', d.showNames ? 'Pegawai (kondisi eksisting)' : null].filter(Boolean);
+    append(t, h('thead', {}, h('tr', {}, cols.map(function (c, i) { return h('th', { class: ['K', 'B', 'B (SK)', 'Kelas'].indexOf(c) >= 0 ? 'num' : '', text: c }); }))));
+    var tb = h('tbody');
+    if (!rows.length) tb.appendChild(h('tr', {}, h('td', { colspan: cols.length, class: 'muted', text: 'Tidak ada jabatan yang sesuai filter.' })));
+    rows.forEach(function (r) {
+      var split = r.units.length > 1 ? h('div', { class: 'unit-split', text: r.units.map(function (u) { return u.unit.replace('Subdirektorat ', 'Subdit ').replace('Subbagian ', 'Subbag ') + ': K ' + u.k; }).join(' · ') }) : h('div', { class: 'unit-split', text: r.units[0].unit });
+      var cells = [h('td', { class: 'num', text: r.kelas }), h('td', {}, h('b', { text: r.nama }), split), h('td', { text: r.kelompok }),
+        h('td', { class: 'num', text: r.k }), h('td', { class: 'num', text: r.b }), h('td', {}, statusPill(r)), h('td', { class: 'num', text: r.bSk })];
+      if (d.showNames) {
+        var td = h('td');
+        if (!r.pegawai.length) td.appendChild(h('span', { class: 'muted', text: '— belum ada pegawai' }));
+        else {
+          var list = h('ol', { class: 'names' }, r.pegawai.map(function (p) {
+            var beda = p.kelas && Number(p.kelas) !== Number(r.kelas);
+            return h('li', {}, p.nama, h('span', { class: 'muted', text: ' · ' + (p.nip || '-') + (p.golongan ? ' · ' + p.golongan : '') + (p.kedudukan && p.kedudukan !== 'Aktif' ? ' · ' + p.kedudukan : '') }),
+              beda ? h('span', { class: 'st lebih', text: 'kelas ' + p.kelas + ' ≠ ' + r.kelas, title: 'Kelas jabatan di data pegawai berbeda dengan peta jabatan' }) : null);
+          }));
+          if (r.pegawai.length > 3) {
+            show(list, false);
+            var btn = h('button', { class: 'link-btn', type: 'button', text: 'Lihat ' + r.pegawai.length + ' nama', onclick: function () { var on = list.classList.contains('hidden'); show(list, on); btn.textContent = on ? 'Sembunyikan' : 'Lihat ' + r.pegawai.length + ' nama'; } });
+            append(td, [btn, list]);
+          } else td.appendChild(list);
+        }
+        cells.push(td);
+      }
+      tb.appendChild(h('tr', {}, cells));
+    });
+    t.appendChild(tb);
+
+    var oc = $('petaOutsideCard');
+    show(oc, !!(d.showNames && d.outside && d.outside.length));
+    if (d.showNames && d.outside) {
+      $('petaOutsideTitle').textContent = 'Pegawai dengan jabatan di luar peta jabatan (' + d.outside.length + ')';
+      var t2 = clear($('tblPetaOut'));
+      append(t2, dataTable([['Nama', 'nama'], ['NIP', 'nip'], ['Jabatan di data pegawai', 'jabatan'], ['Kelas', 'kelas', 1], ['Gol.', 'golongan']], d.outside).childNodes);
+    }
   }
 
   /* ================= DAFTAR PEGAWAI (di dashboard) ================= */

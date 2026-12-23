@@ -70,6 +70,7 @@
 
     <nav class="tabs" id="tabs">
       <button data-tab="dash" class="active">Dashboard</button>
+      <button data-tab="peta">Peta Jabatan</button>
       <button data-tab="import" data-roles="ADMIN">Impor Data</button>
       <button data-tab="users" data-roles="ADMIN">Pengguna</button>
       <button data-tab="audit" data-roles="ADMIN">Log Audit</button>
@@ -116,6 +117,51 @@
           <div class="grid" id="charts"></div>
           <div id="lists"></div>
           <div id="quality" class="quality"></div>
+        </div>
+      </div>
+
+      <!-- PETA JABATAN -->
+      <div class="tab hidden" id="tab-peta">
+        <div class="card">
+          <div class="card-h">
+            <div>
+              <h3 style="margin:0">Peta Jabatan Direktorat Pembelajaran dan Kemahasiswaan</h3>
+              <div class="hint" id="petaSk"></div>
+            </div>
+            <button class="btn ghost sm" id="btnPetaRefresh" type="button">Muat ulang</button>
+          </div>
+          <div class="legend-row">
+            <span><b>K</b> = kebutuhan menurut SK</span>
+            <span><b>B</b> = kondisi eksisting: jumlah pegawai yang jabatannya sesuai (dari data pegawai terakhir diimpor)</span>
+            <span><b>B (SK)</b> = bezetting yang tercantum di SK, sebagai pembanding</span>
+          </div>
+        </div>
+        <div class="kpis" id="petaKpis"></div>
+        <div class="filters">
+          <select id="petaKelompok"><option value="">Semua kelompok jabatan</option><option>Struktural</option><option>Fungsional</option><option>Pelaksana</option></select>
+          <select id="petaStatus"><option value="">Semua status</option><option value="kurang">Belum terpenuhi</option><option value="pas">Terpenuhi</option><option value="lebih">Melebihi kebutuhan</option></select>
+          <input id="petaCari" placeholder="Cari nama jabatan / pegawai" maxlength="60">
+        </div>
+        <div class="grid">
+          <div class="chart-card wide">
+            <div class="chart-h"><div><h4>Kebutuhan vs kondisi eksisting per jabatan</h4><div class="sub" id="petaChartSub">Diurutkan menurut kelompok dan kelas jabatan</div></div></div>
+            <div class="legend"><span><i style="background:#b6c4d6"></i>K (kebutuhan)</span><span><i style="background:#257de0"></i>B (eksisting)</span></div>
+            <div class="chart-box" id="petaChartBox"></div>
+          </div>
+          <div class="chart-card wide">
+            <div class="chart-h"><div><h4>Kebutuhan vs kondisi eksisting per kelas jabatan</h4></div></div>
+            <div class="legend"><span><i style="background:#b6c4d6"></i>K (kebutuhan)</span><span><i style="background:#257de0"></i>B (eksisting)</span></div>
+            <div class="chart-box" id="petaKelasBox" style="height:240px"></div>
+          </div>
+        </div>
+        <div class="card">
+          <h3>Rincian per jabatan</h3>
+          <div class="tbl-wrap peta-wrap"><table class="tbl" id="tblPeta"></table></div>
+        </div>
+        <div class="card hidden" id="petaOutsideCard">
+          <h3 id="petaOutsideTitle">Pegawai dengan jabatan di luar peta jabatan</h3>
+          <p class="hint">Jabatan pegawai berikut tidak tercantum di peta jabatan Direktorat Belmawa, atau penulisan namanya berbeda dari SK. Periksa nomenklatur jabatannya di data sumber.</p>
+          <div class="tbl-wrap"><table class="tbl" id="tblPetaOut"></table></div>
         </div>
       </div>
 
