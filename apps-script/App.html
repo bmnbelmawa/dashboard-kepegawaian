@@ -106,7 +106,7 @@
     S.token = null; S.user = null; S.meta = null; S.wb = null; S.parsed = null;
     destroyCharts();
     ['kpis', 'charts', 'lists', 'quality', 'tblList', 'tblUsers', 'tblAudit', 'tblImports', 'tblMap', 'printArea'].forEach(function (id) { clear($(id)); });
-    S.lastDash = null; S.cards = []; S.peta = null; S.lay = null; clear($('tblLay')); clear($('layKpis')); ['petaKpis', 'tblPeta', 'tblPetaOut', 'petaChartBox', 'petaKelasBox'].forEach(function (id) { clear($(id)); });
+    S.lastDash = null; S.cards = []; S.peta = null; S.lay = null; S.tim = null; clear($('timList')); clear($('timKpis')); clear($('tblLay')); clear($('layKpis')); ['petaKpis', 'tblPeta', 'tblPetaOut', 'petaChartBox', 'petaKelasBox'].forEach(function (id) { clear($(id)); });
     show($('scrApp'), false); show($('scrLogin'), true); resetAuthForms();
     closeModal();
     if (reason) msg($('authMsg'), reason, '');
@@ -143,6 +143,7 @@
     if (name === 'dash' && S.dashDirty && S.token) loadDashboard();
     if (name === 'peta') loadPeta();
     if (name === 'layanan') loadLayanan();
+    if (name === 'tim') loadTim();
     if (name === 'import') loadImports();
     if (name === 'users') loadUsers();
     if (name === 'audit') loadAudit();
@@ -1546,6 +1547,233 @@
     }).catch(function (e) { toast(e.message); }).finally(function () { loading(false); });
   }
   function d8(dt) { var B = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember']; return dt.getDate() + ' ' + B[dt.getMonth()] + ' ' + dt.getFullYear(); }
+
+  /* ===================== TIM KERJA ===================== */
+  function timCount(list) {
+    var c = { n: list.length, pns: 0, pppk: 0, ad: 0, lain: 0 };
+    list.forEach(function (r) { if (r.status === 'PNS') c.pns++; else if (r.status === 'PPPK') c.pppk++; else if (r.status === 'Alih Daya') c.ad++; else c.lain++; });
+    return c;
+  }
+  function timCountText(list) {
+    var c = timCount(list), p = [];
+    if (c.pns) p.push(c.pns + ' PNS'); if (c.pppk) p.push(c.pppk + ' PPPK'); if (c.ad) p.push(c.ad + ' Alih Daya'); if (c.lain) p.push(c.lain + ' lainnya');
+    return c.n + ' pegawai' + (p.length ? ' = ' + p.join(' + ') : '');
+  }
+  function loadTim() {
+    loading(true);
+    withToken('apiGetTimKerja').then(function (d) { S.tim = d; renderTim(); })
+      .catch(function (e) { toast(e.message); }).finally(function () { loading(false); });
+  }
+  function timGroups(rows) {
+    var tims = [], tm = {};
+    rows.forEach(function (r) {
+      var t = tm[r.tim]; if (!t) { t = tm[r.tim] = { nama: r.tim, kepala: [], subs: [], sm: {}, rows: [] }; tims.push(t); }
+      t.rows.push(r);
+      if (!r.sub) { t.kepala.push(r); return; }
+      var sb = t.sm[r.sub]; if (!sb) { sb = t.sm[r.sub] = { nama: r.sub, pj: [], rows: [], all: [] }; t.subs.push(sb); }
+      sb.all.push(r); (r.peran === 'Penanggung Jawab' ? sb.pj : sb.rows).push(r);
+    });
+    return tims;
+  }
+  function renderTim() {
+    var d = S.tim; if (!d) return;
+    var m = d.meta || {};
+    $('timDasar').textContent = m.nomor ? 'Dasar: Nota Dinas Direktur Nomor ' + m.nomor + (m.tanggal ? ' tanggal ' + m.tanggal : '') + (m.berlaku ? ' · berlaku mulai ' + m.berlaku : '') + (m.perihal ? ' · ' + m.perihal : '') : 'Dasar nota dinas belum diisi.';
+    ['btnTimMeta', 'btnTimImport', 'btnTimAdd'].forEach(function (id) { show($(id), !!d.canEdit); });
+    var all = d.rows, c = timCount(all), tims = timGroups(all);
+    var tb = all.filter(function (r) { return /tubel|tugas belajar/i.test(r.ket + ' ' + r.kedudukan); }).length;
+    var kp = clear($('timKpis'));
+    var tile = function (l, v, sub) { return h('div', { class: 'kpi' }, h('div', { class: 'k-label', text: l }), h('div', { class: 'k-val', text: v }), h('div', { class: 'k-sub', text: sub || '' })); };
+    append(kp, [tile('Jumlah pegawai', fmt(c.n), tims.length + ' tim kerja / subbagian'), tile('PNS', fmt(c.pns), 'termasuk ketua & PJ'), tile('PPPK', fmt(c.pppk), ''),
+      tile('Alih daya', fmt(c.ad), ''), tile('Tugas belajar', fmt(tb), 'tercatat di nota dinas / data pegawai')]);
+    var sel = $('timFilter'), cur = sel.value; clear(sel);
+    sel.appendChild(h('option', { value: '', text: 'Semua tim kerja' }));
+    tims.forEach(function (t) { sel.appendChild(h('option', { value: t.nama, text: t.nama })); });
+    sel.appendChild(h('option', { value: '__cek', text: '⚠ Perlu dicek (NIP tidak valid / tidak ada di data pegawai)' }));
+    sel.value = cur || '';
+    renderTimList();
+  }
+  function renderTimList() {
+    var d = S.tim; if (!d) return;
+    var q = $('timCari').value.trim().toLowerCase(), f = $('timFilter').value;
+    var cek = function (r) { return !r.nipValid || (r.status !== 'Alih Daya' && r.nip && !r.terdata); };
+    var match = function (r) {
+      if (f === '__cek' && !cek(r)) return false;
+      if (f && f !== '__cek' && r.tim !== f) return false;
+      return !q || (r.nama + ' ' + r.jabatan + ' ' + r.nip + ' ' + r.sub).toLowerCase().indexOf(q) >= 0;
+    };
+    var rows = d.rows.filter(match), box = clear($('timList'));
+    $('timNote').textContent = rows.length + ' dari ' + d.rows.length + ' pegawai' + (d.masked ? ' · NIP disamarkan' : '') + (d.nipHidden ? ' · NIP tidak ditampilkan untuk peran PIMPINAN' : '');
+    if (!d.rows.length) { box.appendChild(h('div', { class: 'card' }, h('div', { class: 'na', text: 'Belum ada data tim kerja.' + (d.canEdit ? ' Gunakan "Impor susunan baru" atau "+ Tambah anggota".' : '') }))); return; }
+    var showNip = !d.nipHidden;
+    var editBtn = function (r) { return d.canEdit ? h('button', { class: 'btn ghost sm', text: 'Ubah', onclick: function () { timForm(r); } }) : null; };
+    var flag = function (r) {
+      var out = [];
+      if (r.ket) out.push(h('span', { class: 'st lebih', text: r.ket }));
+      if (r.kedudukan && !/tubel/i.test(r.ket)) out.push(h('span', { class: 'st lebih', text: r.kedudukan }));
+      if (!r.nipValid) out.push(h('span', { class: 'st kurang', text: 'NIP tidak 18 digit' }));
+      else if (r.status !== 'Alih Daya' && r.nip && !r.terdata) out.push(h('span', { class: 'st kurang', title: 'NIP tidak ditemukan pada data pegawai yang diimpor', text: 'tidak ada di data pegawai' }));
+      return out;
+    };
+    var head = function (r, label) {
+      return h('div', { class: 'tim-head' }, h('div', {}, h('div', { class: 'tim-role', text: label || r.peran }), h('b', { text: r.nama }),
+        h('div', { class: 'unit-split', text: [r.jabatan, showNip ? r.nip : '', r.gol].filter(Boolean).join(' · ') }), h('div', {}, flag(r))), editBtn(r));
+    };
+    timGroups(rows).forEach(function (t) {
+      var card = h('div', { class: 'card tim-card' },
+        h('div', { class: 'card-h' }, h('div', {}, h('h3', { style: 'margin:0', text: t.nama }), h('div', { class: 'hint', text: timCountText(d.rows.filter(function (r) { return r.tim === t.nama; })) }))),
+        t.kepala.map(function (r) { return head(r); }));
+      t.subs.forEach(function (sb) {
+        var sec = h('div', { class: 'tim-sub' }, h('div', { class: 'tim-sub-h' }, h('b', { text: sb.nama }), h('span', { class: 'hint', text: ' · ' + timCountText(d.rows.filter(function (r) { return r.tim === t.nama && r.sub === sb.nama; })) })),
+          sb.pj.map(function (r) { return head(r, 'Penanggung Jawab'); }));
+        if (sb.rows.length) {
+          sec.appendChild(h('div', { class: 'tbl-wrap' }, h('table', { class: 'tbl' },
+            h('thead', {}, h('tr', {}, ['No', 'Jabatan', 'Kelas', 'Nama', showNip ? 'NIP' : null, 'Gol.', 'Status', 'Ket.', d.canEdit ? '' : null].filter(function (x) { return x !== null; }).map(function (x, i) { return h('th', { class: x === 'No' || x === 'Kelas' ? 'num' : '', text: x }); }))),
+            h('tbody', {}, sb.rows.map(function (r, i) {
+              return h('tr', {}, h('td', { class: 'num', text: String(i + 1) }), h('td', { text: r.jabatan }), h('td', { class: 'num', text: r.kelas || '—' }), h('td', {}, h('b', { text: r.nama })),
+                showNip ? h('td', { text: r.nip || '—' }) : null, h('td', { text: r.gol || '—' }), h('td', { text: r.status || '—' }), h('td', {}, flag(r)), d.canEdit ? h('td', {}, editBtn(r)) : null);
+            })))));
+        }
+        card.appendChild(sec);
+      });
+      box.appendChild(card);
+    });
+  }
+  $('timCari').addEventListener('input', renderTimList);
+  $('timFilter').addEventListener('change', renderTimList);
+
+  function timForm(r) {
+    var d = S.tim, tims = [], subs = [];
+    d.rows.forEach(function (x) { if (tims.indexOf(x.tim) < 0) tims.push(x.tim); if (x.sub && subs.indexOf(x.sub) < 0) subs.push(x.sub); });
+    var inp = function (v, o) { return h('input', Object.assign({ value: v || '' }, o || {})); };
+    var f = { tim: inp(r ? r.tim : '', { list: 'dlTim', maxlength: 120 }), sub: inp(r ? r.sub : '', { list: 'dlSub', maxlength: 160, placeholder: 'kosongkan untuk ketua tim / kepala' }),
+      jabatan: inp(r ? r.jabatan : '', { maxlength: 150 }), kelas: inp(r ? r.kelas : '', { type: 'number', min: 1, max: 17 }), nama: inp(r ? r.nama : '', { maxlength: 120 }),
+      nip: inp(r ? (d.masked ? '' : r.nip) : '', { maxlength: 18, inputmode: 'numeric', placeholder: r && d.masked && r.nip ? 'Tersimpan: ' + r.nip + ' — isi untuk mengganti' : '18 digit; kosongkan untuk alih daya' }),
+      gol: inp(r ? r.gol : '', { maxlength: 20, placeholder: 'mis. III/b, IX, Alih Daya' }), ket: inp(r ? r.ket : '', { maxlength: 120, placeholder: 'mis. Tubel' }) };
+    var peran = h('select', {}, d.peranList.map(function (x) { return h('option', { value: x, text: x }); })); peran.value = r ? r.peran : 'Anggota';
+    var full = { style: 'grid-column:1/-1' }, err = h('div', { class: 'msg err hidden' });
+    openModal([h('h3', { text: r ? 'Ubah penempatan: ' + r.nama : 'Tambah anggota tim kerja' }),
+      h('datalist', { id: 'dlTim' }, tims.map(function (x) { return h('option', { value: x }); })), h('datalist', { id: 'dlSub' }, subs.map(function (x) { return h('option', { value: x }); })),
+      h('div', { class: 'form-2' }, h('label', full, 'Tim kerja / subbagian', f.tim), h('label', full, 'Sub-tim (PJ / fungsi)', f.sub), h('label', {}, 'Peran', peran), h('label', {}, 'Kelas jabatan', f.kelas),
+        h('label', full, 'Jabatan', f.jabatan), h('label', full, 'Nama', f.nama), h('label', {}, 'NIP', f.nip), h('label', {}, 'Golongan', f.gol), h('label', full, 'Keterangan', f.ket)), err,
+      h('div', { class: 'row end' },
+        r ? h('button', { class: 'btn ghost', style: 'margin-right:auto', text: 'Hapus dari tim', onclick: function () {
+          confirmModal('Hapus ' + r.nama, [h('p', { text: r.nama + ' akan dihapus dari ' + r.tim + (r.sub ? ' / ' + r.sub : '') + '.' })], 'Hapus', function () {
+            loading(true); withToken('apiDeleteTimAnggota', r.id).then(function () { toast(r.nama + ' dihapus dari tim kerja.'); loadTim(); })
+              .catch(function (e) { toast(e.message); }).finally(function () { loading(false); });
+          }, true);
+        } }) : null,
+        h('button', { class: 'btn ghost', text: 'Batal', onclick: closeModal }),
+        h('button', { class: 'btn primary', text: 'Simpan', onclick: function () {
+          var data = { id: r ? r.id : '', peran: peran.value }; Object.keys(f).forEach(function (k) { data[k] = f[k].value.trim(); });
+          if (r && d.masked && !data.nip) data.nip = r.nip; // tetap
+          loading(true);
+          withToken('apiSaveTimAnggota', data).then(function () { closeModal(); toast('Penempatan tersimpan.'); loadTim(); })
+            .catch(function (e) { msg(err, e.message, 'err'); }).finally(function () { loading(false); });
+        } }))]);
+    $('modalCard').classList.add('wide');
+  }
+
+  function timMetaFields(m) {
+    m = m || {};
+    return { nomor: h('input', { value: m.nomor || '', maxlength: 120, placeholder: 'mis. 3757/DST/B2/OT.00.01/2026' }), tanggal: h('input', { value: m.tanggal || '', maxlength: 60, placeholder: 'mis. 1 Oktober 2026' }),
+      berlaku: h('input', { value: m.berlaku || '', maxlength: 60, placeholder: 'mis. 1 Oktober 2026' }), perihal: h('input', { value: m.perihal || 'Tim Kerja Direktorat Pembelajaran dan Kemahasiswaan', maxlength: 200 }),
+      mencabut: h('input', { value: m.mencabut || '', maxlength: 200, placeholder: 'nota dinas sebelumnya yang dicabut (opsional)' }) };
+  }
+  function timMetaLabels(f) {
+    return [h('label', {}, 'Nomor nota dinas', f.nomor), h('div', { class: 'row' }, h('label', {}, 'Tanggal', f.tanggal), h('label', {}, 'Berlaku mulai', f.berlaku)),
+      h('label', {}, 'Perihal', f.perihal), h('label', {}, 'Mencabut', f.mencabut)];
+  }
+  $('btnTimMeta').addEventListener('click', function () {
+    var f = timMetaFields(S.tim && S.tim.meta), err = h('div', { class: 'msg err hidden' });
+    openModal([h('h3', { text: 'Dasar penempatan tim kerja' })].concat(timMetaLabels(f), [err,
+      h('div', { class: 'row end' }, h('button', { class: 'btn ghost', text: 'Batal', onclick: closeModal }),
+        h('button', { class: 'btn primary', text: 'Simpan', onclick: function () {
+          var m = {}; Object.keys(f).forEach(function (k) { m[k] = f[k].value.trim(); });
+          loading(true); withToken('apiSaveTimMeta', m).then(function () { closeModal(); toast('Dasar nota dinas diperbarui.'); loadTim(); })
+            .catch(function (e) { msg(err, e.message, 'err'); }).finally(function () { loading(false); });
+        } }))]));
+  });
+
+  var TIM_COLS = [['Tim kerja', 'tim'], ['Sub-tim (PJ / fungsi)', 'sub'], ['Peran', 'peran'], ['Jabatan', 'jabatan'], ['Kelas', 'kelas'], ['Nama', 'nama'], ['NIP', 'nip'], ['Golongan', 'gol'], ['Keterangan', 'ket']];
+  $('btnTimXlsx').addEventListener('click', function () {
+    var d = S.tim; if (!d || !d.rows.length) return toast('Belum ada data tim kerja.');
+    var cols = TIM_COLS.filter(function (c) { return !(c[1] === 'nip' && d.nipHidden); });
+    loading(true);
+    withToken('apiLogReport', 'xlsx', { names: true, filter: 'Tim kerja · ' + d.rows.length + ' pegawai' }).then(ensureXlsx).then(function () {
+      var ws = XLSX.utils.aoa_to_sheet([cols.map(function (c) { return c[0]; }).concat(['Status'])].concat(d.rows.map(function (r) { return cols.map(function (c) { return r[c[1]] || ''; }).concat([r.status]); })));
+      ws['!cols'] = cols.map(function (c) { return { wch: /Tim|Sub|Jabatan|Nama/.test(c[0]) ? 34 : 14 }; }).concat([{ wch: 10 }]);
+      var m = d.meta || {};
+      var meta = XLSX.utils.aoa_to_sheet([['SUSUNAN TIM KERJA — RAHASIA / INTERNAL'], ['Nomor nota dinas', m.nomor], ['Tanggal', m.tanggal], ['Berlaku mulai', m.berlaku], ['Perihal', m.perihal], ['Mencabut', m.mencabut], [],
+        ['Petunjuk', 'Untuk pemutakhiran: ubah lembar "Tim Kerja" (jangan ubah judul kolom), lalu unggah melalui tombol "Impor susunan baru". Kolom Peran: ' + d.peranList.join(' / ') + '.'],
+        ['Peringatan', 'Dokumen internal. Jangan disebarluaskan.']]);
+      meta['!cols'] = [{ wch: 20 }, { wch: 90 }];
+      var wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Tim Kerja'); XLSX.utils.book_append_sheet(wb, meta, 'Keterangan');
+      XLSX.writeFile(wb, 'Tim_Kerja_Belmawa_' + dateTag() + '.xlsx'); toast('Susunan tim kerja diunduh.');
+    }).catch(function (e) { toast(e.message); }).finally(function () { loading(false); });
+  });
+
+  $('btnTimImport').addEventListener('click', function () {
+    var file = h('input', { type: 'file', accept: '.xlsx,.xls' }), f = timMetaFields(null), info = h('div', { class: 'hint' }), err = h('div', { class: 'msg err hidden' }), parsed = null;
+    file.addEventListener('change', function () {
+      parsed = null; info.textContent = 'Membaca file…';
+      ensureXlsx().then(function () { return file.files[0].arrayBuffer(); }).then(function (buf) {
+        var wb = XLSX.read(buf, { type: 'array' }), ws = wb.Sheets['Tim Kerja'] || wb.Sheets[wb.SheetNames[0]];
+        var aoa = XLSX.utils.sheet_to_json(ws, { header: 1, raw: false, defval: '' });
+        var norm = function (x) { return String(x || '').toLowerCase().replace(/[^a-z]/g, ''); };
+        var hr = aoa[0] || [], idx = {};
+        TIM_COLS.forEach(function (c) { var k = hr.map(norm).indexOf(norm(c[0])); if (k < 0 && c[1] === 'sub') k = hr.map(norm).findIndex(function (x) { return /^subtim/.test(x); }); idx[c[1]] = k; });
+        if (idx.tim < 0 || idx.nama < 0) throw new Error('Kolom "Tim kerja" dan "Nama" tidak ditemukan. Gunakan format dari tombol "Ekspor Excel".');
+        parsed = aoa.slice(1).filter(function (r) { return String(r[idx.nama] || '').trim(); }).map(function (r) { var o = {}; TIM_COLS.forEach(function (c) { o[c[1]] = idx[c[1]] >= 0 ? String(r[idx[c[1]]] || '').trim() : ''; }); if (!o.peran) o.peran = 'Anggota'; return o; });
+        var per = {}; parsed.forEach(function (o) { per[o.tim] = (per[o.tim] || 0) + 1; });
+        info.textContent = parsed.length + ' anggota terbaca: ' + Object.keys(per).map(function (k) { return k + ' (' + per[k] + ')'; }).join(', ') + '.';
+        var mm = wb.Sheets['Keterangan'] ? XLSX.utils.sheet_to_json(wb.Sheets['Keterangan'], { header: 1, raw: false, defval: '' }) : [];
+        mm.forEach(function (r) { var k = norm(r[0]); var map = { nomornotadinas: 'nomor', tanggal: 'tanggal', berlakumulai: 'berlaku', perihal: 'perihal', mencabut: 'mencabut' }; if (map[k] && r[1] && !f[map[k]].value) f[map[k]].value = r[1]; });
+      }).catch(function (e) { parsed = null; info.textContent = ''; msg(err, e.message, 'err'); });
+    });
+    openModal([h('h3', { text: 'Impor susunan tim kerja baru' }),
+      h('p', { class: 'hint', text: 'Gunakan file dari "Ekspor Excel" yang sudah dimutakhirkan sesuai nota dinas baru. Seluruh susunan akan diganti; susunan lama disimpan di arsip (lembar TIM_KERJA_ARSIP).' }),
+      h('label', {}, 'File Excel', file), info].concat(timMetaLabels(f), [err,
+      h('div', { class: 'row end' }, h('button', { class: 'btn ghost', text: 'Batal', onclick: closeModal }),
+        h('button', { class: 'btn primary', text: 'Ganti susunan', onclick: function () {
+          if (!parsed || !parsed.length) return msg(err, 'Pilih file Excel terlebih dahulu.', 'err');
+          var m = {}; Object.keys(f).forEach(function (k) { m[k] = f[k].value.trim(); });
+          loading(true); withToken('apiReplaceTimKerja', parsed, m).then(function (r) { closeModal(); toast('Susunan tim kerja diganti (' + r.jumlah + ' anggota).'); loadTim(); })
+            .catch(function (e) { msg(err, e.message, 'err'); }).finally(function () { loading(false); });
+        } }))]));
+    $('modalCard').classList.add('wide');
+  });
+
+  $('btnTimPdf').addEventListener('click', function () {
+    var d = S.tim; if (!d || !d.rows.length) return toast('Belum ada data tim kerja.');
+    var m = d.meta || {}, showNip = !d.nipHidden, by = (S.user && (S.user.nama || S.user.username)) || '', at = new Date().toLocaleString('id-ID', { dateStyle: 'long', timeStyle: 'short' });
+    loading(true);
+    withToken('apiLogReport', 'pdf', { names: true, filter: 'Tim kerja · ' + d.rows.length + ' pegawai' }).then(function () {
+      var area = clear($('printArea'));
+      var wrap = h('div', { class: 'rp rp-tim' }, h('div', { class: 'rp-head' },
+        h('div', {}, h('div', { class: 'rp-title', text: 'Susunan Tim Kerja' }), h('div', { class: 'rp-sub', text: 'Direktorat Pembelajaran dan Kemahasiswaan' }),
+          h('div', { class: 'rp-sub', text: m.nomor ? 'Nota Dinas Nomor ' + m.nomor + (m.tanggal ? ', ' + m.tanggal : '') + (m.berlaku ? ' · berlaku ' + m.berlaku : '') : '' })),
+        h('div', { class: 'rp-meta' }, h('div', { class: 'rp-conf', text: 'INTERNAL' }), h('div', { text: 'Dicetak oleh ' + by }), h('div', { text: at }))));
+      timGroups(d.rows).forEach(function (t) {
+        wrap.appendChild(h('h2', { text: t.nama + ' (' + timCountText(t.rows) + ')' }));
+        t.kepala.forEach(function (r) { wrap.appendChild(h('p', { class: 'rp-lead', text: r.peran + ': ' + r.nama + ' — ' + r.jabatan + (showNip && r.nip ? ' · ' + r.nip : '') + (r.gol ? ' · ' + r.gol : '') })); });
+        t.subs.forEach(function (sb) {
+          wrap.appendChild(h('h3', { class: 'rp-subh', text: sb.nama + ' (' + timCountText(sb.all) + ')' + (sb.pj.length ? ' — PJ: ' + sb.pj.map(function (r) { return r.nama; }).join(', ') : '') }));
+          wrap.appendChild(h('table', {}, h('thead', {}, h('tr', {}, ['No', 'Jabatan', 'Kelas', 'Nama', showNip ? 'NIP' : null, 'Gol.', 'Ket.'].filter(Boolean).map(function (x) { return h('th', { text: x }); }))),
+            h('tbody', {}, sb.all.map(function (r, i) {
+              return h('tr', {}, h('td', { text: String(i + 1) }), h('td', { text: r.jabatan + (r.peran === 'Penanggung Jawab' ? ' (PJ)' : '') }), h('td', { text: r.kelas }), h('td', { text: r.nama }),
+                showNip ? h('td', { class: 'nw', text: r.nip }) : null, h('td', { text: r.gol }), h('td', { text: [r.ket, r.kedudukan].filter(Boolean).join(', ') }));
+            }))));
+        });
+      });
+      wrap.appendChild(h('div', { class: 'rp-foot', text: 'INTERNAL — Dokumen ini hanya untuk pengguna aplikasi kepegawaian. Jangan disebarluaskan. Dicetak oleh ' + by + ', ' + at + '.' }));
+      area.appendChild(wrap);
+      document.body.classList.add('printing');
+      var done = function () { document.body.classList.remove('printing'); clear($('printArea')); window.removeEventListener('afterprint', done); };
+      window.addEventListener('afterprint', done);
+      setTimeout(function () { window.print(); }, 150);
+    }).catch(function (e) { toast(e.message); }).finally(function () { loading(false); });
+  });
 
   function exportLayanan() {
     var P = S.layPanel, list = layRows();

@@ -58,6 +58,10 @@ Tab **Peta Jabatan** membandingkan kebutuhan (K) menurut Kepmen Diktisaintek Nom
 
 - **Pemutakhiran peta jabatan**: ADMIN dan PENGELOLA dapat menambah/mengubah/menghapus pembaruan formasi, serta mengelola *landasan perubahan* per surat dasar (ubah nomor/tanggal/instansi/perihal untuk semua jabatan sekaligus, atau hapus satu landasan beserta perubahannya). Semua tercatat di log audit.
 
+## Tim Kerja
+
+Tab **Tim Kerja** menampilkan penempatan pegawai pada tim kerja sesuai nota dinas Direktur. Datanya **hanya** tersimpan di spreadsheet basis data (lembar `TIM_KERJA`, `TIM_KERJA_META`, arsip di `TIM_KERJA_ARSIP`) — tidak di repositori ini — dan hanya tampil setelah login. ADMIN dan PENGELOLA dapat menambah/mengubah/menghapus anggota, mengubah dasar nota dinas, serta mengganti seluruh susunan lewat *Ekspor Excel → ubah → Impor susunan baru* (susunan lama otomatis diarsipkan). PIMPINAN dapat melihat tanpa NIP.
+
 ## Layanan Kepegawaian
 Tab **Layanan Kepegawaian** (ADMIN/PENGELOLA) berisi:
 - **Status kedudukan**: Aktif, BKO di tempat lain (unit/instansi dan nomor SK), atau Tugas Belajar dengan kategori *meninggalkan tugas* / *tidak meninggalkan tugas*, jangka waktu (mulai–selesai), dan nomor SK tugas belajar. Pengingat untuk tugas belajar yang berakhir ≤ 3 bulan atau sudah lewat.

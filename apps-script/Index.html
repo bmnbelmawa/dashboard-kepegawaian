@@ -67,6 +67,7 @@
     <nav class="tabs" id="tabs">
       <button data-tab="dash" class="active">Dashboard</button>
       <button data-tab="peta">Peta Jabatan</button>
+      <button data-tab="tim">Tim Kerja</button>
       <button data-tab="layanan" data-roles="ADMIN,PENGELOLA">Layanan Kepegawaian</button>
       <button data-tab="import" data-roles="ADMIN">Impor Data</button>
       <button data-tab="users" data-roles="ADMIN">Pengguna</button>
@@ -192,6 +193,34 @@
       </div>
 
       <!-- LAYANAN KEPEGAWAIAN -->
+      <div class="tab hidden" id="tab-tim">
+        <div class="card">
+          <div class="card-h">
+            <div>
+              <h3 style="margin:0">Tim Kerja Direktorat Pembelajaran dan Kemahasiswaan</h3>
+              <div class="hint" id="timDasar"></div>
+            </div>
+            <div class="row">
+              <button class="btn ghost sm" id="btnTimXlsx" type="button">Ekspor Excel</button>
+              <button class="btn ghost sm" id="btnTimPdf" type="button">Cetak PDF</button>
+              <button class="btn ghost sm hidden" id="btnTimMeta" type="button">Ubah dasar nota dinas</button>
+              <button class="btn ghost sm hidden" id="btnTimImport" type="button">Impor susunan baru</button>
+              <button class="btn primary sm hidden" id="btnTimAdd" type="button">+ Tambah anggota</button>
+            </div>
+          </div>
+          <div class="msg warn" style="margin-top:4px">🔒 Data internal — hanya untuk pengguna aplikasi kepegawaian. Jangan disebarluaskan atau diunggah ke tempat publik.</div>
+        </div>
+        <div class="kpis" id="timKpis"></div>
+        <div class="card">
+          <div class="row" style="gap:10px">
+            <input id="timCari" type="search" placeholder="Cari nama / jabatan / NIP" style="max-width:280px" autocomplete="off">
+            <select id="timFilter" style="max-width:320px"></select>
+            <span class="hint" id="timNote"></span>
+          </div>
+        </div>
+        <div id="timList"></div>
+      </div>
+
       <div class="tab hidden" id="tab-layanan">
         <div class="card">
           <div class="card-h">

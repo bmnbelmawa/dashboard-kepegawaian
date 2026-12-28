@@ -96,6 +96,11 @@ var API_FUNCS = {
   apiDeleteFormasi: function (a) { return apiDeleteFormasi(a[0], a[1]); },
   apiSaveLandasan: function (a) { return apiSaveLandasan(a[0], a[1], a[2]); },
   apiDeleteLandasan: function (a) { return apiDeleteLandasan(a[0], a[1]); },
+  apiGetTimKerja: function (a) { return apiGetTimKerja(a[0]); },
+  apiSaveTimAnggota: function (a) { return apiSaveTimAnggota(a[0], a[1]); },
+  apiDeleteTimAnggota: function (a) { return apiDeleteTimAnggota(a[0], a[1]); },
+  apiSaveTimMeta: function (a) { return apiSaveTimMeta(a[0], a[1]); },
+  apiReplaceTimKerja: function (a) { return apiReplaceTimKerja(a[0], a[1], a[2]); },
   apiGetLayanan: function (a) { return apiGetLayanan(a[0]); },
   apiSaveProfil: function (a) { return apiSaveProfil(a[0], a[1], a[2]); },
   apiReviewProfil: function (a) { return apiReviewProfil(a[0], a[1], a[2], a[3]); },
@@ -1119,6 +1124,152 @@ function apiReviewProfil(token, id, action, fields) {
     } finally { lock.releaseLock(); }
     audit_(s.u, action === 'kembalikan' ? 'KEMBALI_KE_DATA_IMPOR' : 'TETAP_DATA_PEMUTAKHIRAN', 'Pegawai ' + pegId_(r.nip).slice(0, 8) + (fields.length ? ' · ' + fields.join(', ') : ''));
     return true;
+  });
+}
+
+/* ===================== TIM KERJA (Nota Dinas Direktur) =====================
+ * Data penempatan pegawai pada tim kerja HANYA disimpan di spreadsheet basis data (privat),
+ * tidak di kode/GitHub. Dapat dibaca oleh pengguna yang login; diubah oleh ADMIN & PENGELOLA. */
+var TIM_SHEET = 'TIM_KERJA', TIM_META_SHEET = 'TIM_KERJA_META', TIM_ARSIP_SHEET = 'TIM_KERJA_ARSIP';
+var TIM_FIELDS = ['id', 'tim', 'sub', 'peran', 'jabatan', 'kelas', 'nama', 'nip', 'gol', 'ket', 'urut', 'diubah_oleh', 'waktu'];
+var TIM_PERAN = ['Ketua Tim Kerja', 'Kepala Subdirektorat', 'Kepala Subbagian', 'Penanggung Jawab', 'Anggota'];
+var TIM_META_KEYS = ['nomor', 'tanggal', 'berlaku', 'perihal', 'mencabut'];
+
+function timSheet_() {
+  var sh = ensureSheet_(db_(), TIM_SHEET, TIM_FIELDS);
+  sh.getRange('A:K').setNumberFormat('@');
+  return sh;
+}
+function timStatus_(gol, jabatan) {
+  gol = String(gol || '').trim();
+  if (/alih\s*daya|ahli\s*daya/i.test(gol + ' ' + jabatan)) return 'Alih Daya';
+  if (/^(I|II|III|IV|V|VI|VII|VIII|IX|X|XI|XII|XIII|XIV|XV|XVI|XVII)$/.test(gol)) return 'PPPK';
+  if (/^(I|II|III|IV)\/[a-e]$/i.test(gol)) return 'PNS';
+  return '';
+}
+function getTimRows_() {
+  var sh = db_().getSheetByName(TIM_SHEET); if (!sh) return [];
+  var v = sh.getDataRange().getValues(), out = [];
+  for (var i = 1; i < v.length; i++) {
+    if (!v[i][0] || !v[i][6]) continue;
+    var o = { _row: i + 1 }; TIM_FIELDS.forEach(function (f, j) { o[f] = v[i][j] instanceof Date ? fmtDateTime_(v[i][j]) : String(v[i][j] == null ? '' : v[i][j]); });
+    o.urut = Number(o.urut) || i; out.push(o);
+  }
+  return out.sort(function (a, b) { return a.urut - b.urut; });
+}
+function getTimMeta_() {
+  var sh = db_().getSheetByName(TIM_META_SHEET), o = {};
+  TIM_META_KEYS.forEach(function (k) { o[k] = ''; });
+  if (!sh) return o;
+  sh.getDataRange().getValues().slice(1).forEach(function (r) { if (TIM_META_KEYS.indexOf(String(r[0])) >= 0) o[r[0]] = r[1] instanceof Date ? fmtDate_(r[1]) : String(r[1] || ''); });
+  return o;
+}
+function writeTimMeta_(meta) {
+  var sh = ensureSheet_(db_(), TIM_META_SHEET, ['kunci', 'nilai']);
+  sh.getRange('A:B').setNumberFormat('@');
+  var rows = TIM_META_KEYS.map(function (k) { return [k, String((meta || {})[k] || '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 300)]; });
+  if (sh.getLastRow() > 1) sh.getRange(2, 1, sh.getLastRow() - 1, 2).clearContent();
+  sh.getRange(2, 1, rows.length, 2).setValues(rows);
+}
+function cleanTimRow_(d) {
+  var str = function (k, n) { return String(d[k] == null ? '' : d[k]).replace(/[\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, n); };
+  var o = { tim: str('tim', 120), sub: str('sub', 160), peran: str('peran', 40) || 'Anggota', jabatan: tidyJab_(str('jabatan', 150)), kelas: str('kelas', 3).replace(/\D/g, ''),
+    nama: str('nama', 120), nip: String(d.nip == null ? '' : d.nip).replace(/[^\d•]/g, ''), gol: str('gol', 20), ket: str('ket', 120) };
+  if (!o.tim) throw userErr_('Nama tim kerja wajib diisi.');
+  if (!o.nama) throw userErr_('Nama pegawai wajib diisi.');
+  if (TIM_PERAN.indexOf(o.peran) < 0) throw userErr_('Peran tidak valid: ' + o.peran);
+  if (o.kelas && (Number(o.kelas) < 1 || Number(o.kelas) > 17)) throw userErr_('Kelas jabatan 1–17.');
+  return o;
+}
+
+function apiGetTimKerja(token) {
+  return guard_(token, ROLES, function (s) {
+    var cfg = getConfig_(), mask = s.r === 'PENGELOLA' && isTrue_(cfg.MASK_NIP_PENGELOLA), hideNip = s.r === 'PIMPINAN';
+    var byNip = {}; readRecords_().forEach(function (r) { if (r.nip) byNip[r.nip] = r; });
+    var rows = getTimRows_().map(function (t) {
+      var p = t.nip && byNip[t.nip];
+      var ked = p && p.kedudukan && !/^Aktif$/i.test(p.kedudukan) ? p.kedudukan : '';
+      return { id: t.id, tim: t.tim, sub: t.sub, peran: t.peran, jabatan: t.jabatan, kelas: t.kelas, nama: t.nama,
+        nip: hideNip ? '' : mask ? maskNip_(t.nip) : t.nip, gol: t.gol, ket: t.ket, status: timStatus_(t.gol, t.jabatan),
+        kedudukan: ked, terdata: !!p, nipValid: !t.nip || t.nip.length === 18, diubah: (t.diubah_oleh || '') + (t.waktu ? ' · ' + t.waktu : '') };
+    });
+    audit_(s.u, 'LIHAT_TIM_KERJA', rows.length + ' baris');
+    return { meta: getTimMeta_(), rows: rows, canEdit: PETA_EDITORS.indexOf(s.r) >= 0, masked: mask, nipHidden: hideNip, peranList: TIM_PERAN };
+  });
+}
+
+function apiSaveTimAnggota(token, d) {
+  return guard_(token, PETA_EDITORS, function (s) {
+    var o = cleanTimRow_(d || {}), id = String((d || {}).id || '');
+    var lock = LockService.getScriptLock(); lock.waitLock(20000);
+    try {
+      var sh = timSheet_(), rows = getTimRows_(), old = id ? rows.filter(function (r) { return r.id === id; })[0] : null;
+      if (id && !old) throw userErr_('Data anggota tidak ditemukan. Muat ulang halaman.');
+      if (/•/.test(o.nip)) o.nip = old ? old.nip : ''; // NIP disamarkan: tidak diubah
+      if (o.nip && o.nip.length !== 18) throw userErr_('NIP harus 18 digit (kosongkan untuk tenaga alih daya).');
+      var urut = old ? old.urut : (rows.length ? Math.max.apply(null, rows.map(function (r) { return r.urut; })) + 1 : 1);
+      var row = [old ? old.id : 'tk-' + randomToken_().slice(0, 10), o.tim, o.sub, o.peran, o.jabatan, o.kelas, o.nama, o.nip, o.gol, o.ket, String(urut), s.u, new Date()];
+      if (old) sh.getRange(old._row, 1, 1, row.length).setValues([row]); else sh.appendRow(row);
+    } finally { lock.releaseLock(); }
+    audit_(s.u, id ? 'UBAH_TIM_KERJA' : 'TAMBAH_TIM_KERJA', o.nama + ' → ' + o.tim + (o.sub ? ' / ' + o.sub : '') + ' (' + o.peran + ')');
+    return true;
+  });
+}
+
+function apiDeleteTimAnggota(token, id) {
+  return guard_(token, PETA_EDITORS, function (s) {
+    var lock = LockService.getScriptLock(); lock.waitLock(20000); var nama = '';
+    try {
+      var r = getTimRows_().filter(function (x) { return x.id === String(id || ''); })[0];
+      if (!r) throw userErr_('Data anggota tidak ditemukan.');
+      nama = r.nama; timSheet_().deleteRow(r._row);
+    } finally { lock.releaseLock(); }
+    audit_(s.u, 'HAPUS_TIM_KERJA', nama);
+    return true;
+  });
+}
+
+function apiSaveTimMeta(token, meta) {
+  return guard_(token, PETA_EDITORS, function (s) {
+    if (!String((meta || {}).nomor || '').trim()) throw userErr_('Nomor nota dinas wajib diisi.');
+    writeTimMeta_(meta);
+    audit_(s.u, 'UBAH_DASAR_TIM_KERJA', String(meta.nomor).slice(0, 80));
+    return getTimMeta_();
+  });
+}
+
+/** Ganti seluruh susunan tim kerja (mis. nota dinas baru). Susunan lama diarsipkan lebih dulu. */
+function saveTimAll_(rows, meta, user) {
+  var lock = LockService.getScriptLock(); lock.waitLock(30000);
+  try {
+    var old = getTimRows_(), oldMeta = getTimMeta_();
+    var byNama = {}; old.forEach(function (r) { if (r.nip) byNama[r.nama.toLowerCase()] = r.nip; });
+    var clean = rows.map(function (d, i) {
+      var o = cleanTimRow_(d);
+      if (!o.nip || /•/.test(o.nip)) o.nip = byNama[o.nama.toLowerCase()] || ''; // NIP kosong/disamarkan: ambil dari data lama
+      return ['tk-' + randomToken_().slice(0, 10), o.tim, o.sub, o.peran, o.jabatan, o.kelas, o.nama, o.nip, o.gol, o.ket, String(i + 1), user, new Date()];
+    });
+    if (!clean.length) throw userErr_('Tidak ada baris anggota tim kerja.');
+    if (old.length) {
+      var ar = ensureSheet_(db_(), TIM_ARSIP_SHEET, ['diarsipkan', 'oleh', 'nota_dinas'].concat(TIM_FIELDS));
+      ar.getRange(ar.getLastRow() + 1, 1, old.length, 3 + TIM_FIELDS.length).setValues(old.map(function (r) {
+        return [new Date(), user, oldMeta.nomor].concat(TIM_FIELDS.map(function (f) { return String(r[f] == null ? '' : r[f]); }));
+      }));
+    }
+    var sh = timSheet_();
+    if (sh.getLastRow() > 1) sh.getRange(2, 1, sh.getLastRow() - 1, TIM_FIELDS.length).clearContent();
+    sh.getRange(2, 1, clean.length, TIM_FIELDS.length).setValues(clean);
+    if (meta) writeTimMeta_(meta);
+    return clean.length;
+  } finally { lock.releaseLock(); }
+}
+function apiReplaceTimKerja(token, rows, meta) {
+  return guard_(token, PETA_EDITORS, function (s) {
+    if (!Array.isArray(rows) || rows.length > 1000) throw userErr_('Data tim kerja tidak valid.');
+    if (!meta || !String(meta.nomor || '').trim()) throw userErr_('Nomor nota dinas wajib diisi.');
+    var n = saveTimAll_(rows, meta, s.u);
+    audit_(s.u, 'IMPOR_TIM_KERJA', n + ' anggota · ' + String(meta.nomor).slice(0, 80));
+    return { jumlah: n };
   });
 }
 
