@@ -10,7 +10,7 @@
   <meta name="robots" content="noindex, nofollow">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,500..900&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=1233d667d1">
+  <link rel="stylesheet" href="styles.css?v=06ddd94c3b">
 </head>
 <body>
   <!-- ===================== LOGIN ===================== -->
@@ -70,6 +70,7 @@
 
     <nav class="tabs" id="tabs">
       <button data-tab="dash" class="active">Dashboard</button>
+      <button data-tab="nominatif" data-roles="ADMIN,PENGELOLA">Daftar Nominatif</button>
       <button data-tab="peta">Peta Jabatan</button>
       <button data-tab="tim">Tim Kerja</button>
       <button data-tab="layanan" data-roles="ADMIN,PENGELOLA">Layanan Kepegawaian</button>
@@ -297,6 +298,33 @@
         </div>
       </div>
 
+      <div class="tab hidden" id="tab-nominatif">
+        <div class="card">
+          <div class="card-h">
+            <div>
+              <h3 style="margin:0">Daftar Nominatif Pegawai</h3>
+              <div class="hint">Basis data utama: data impor yang sudah digabung dengan hasil pemutakhiran. Klik nama pegawai untuk membuka kartu pegawai dan memutakhirkan datanya. Perubahan di sini langsung dipakai di Dashboard, Peta Jabatan, Tim Kerja, Layanan Kepegawaian, dan Tugas Belajar, begitu pula sebaliknya. Nilai bertanda <span class="upd-dot"></span> berasal dari pemutakhiran.</div>
+            </div>
+            <div class="row">
+              <button class="btn ghost sm" id="btnNomEkspor" type="button">Ekspor Excel / PDF</button>
+            </div>
+          </div>
+          <div class="kpis kpis-sm" id="nomKpis"></div>
+          <div class="nom-bar">
+            <input id="nomCari" type="search" placeholder="Cari nama / NIP / jabatan" autocomplete="off">
+            <select id="nomStatus" aria-label="Status kepegawaian"></select>
+            <select id="nomKed" aria-label="Kedudukan"></select>
+            <select id="nomJenis" aria-label="Jenis jabatan"></select>
+            <select id="nomGol" aria-label="Golongan"></select>
+            <select id="nomTindak" aria-label="Perlu tindak lanjut"></select>
+            <button class="btn ghost sm" id="btnNomReset" type="button">Atur ulang</button>
+          </div>
+          <div class="nom-cols"><span class="hint">Kolom:</span> <span id="nomCols"></span></div>
+          <div class="hint" id="nomNote" style="margin:6px 0"></div>
+          <div class="tbl-wrap nom-wrap"><table class="tbl nom-tbl" id="tblNom"></table></div>
+        </div>
+      </div>
+
       <div class="tab hidden" id="tab-layanan">
         <div class="card">
           <div class="card-h">
@@ -449,6 +477,6 @@
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.js"
     integrity="sha384-dug+JxfBvklEQdJ4AYuBBAIScUz0bVN73xpy273gcAwHjb3qI0fXmuYNaNfdyYJG" crossorigin="anonymous"></script>
   <script src="config.js?v=e227ca5885"></script>
-  <script src="app.js?v=00b29b4931"></script>
+  <script src="app.js?v=a3a9c6a9f5"></script>
 </body>
 </html>
