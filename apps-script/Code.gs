@@ -94,6 +94,8 @@ var API_FUNCS = {
   apiGetPetaJabatan: function (a) { return apiGetPetaJabatan(a[0], a[1]); },
   apiSaveFormasi: function (a) { return apiSaveFormasi(a[0], a[1]); },
   apiDeleteFormasi: function (a) { return apiDeleteFormasi(a[0], a[1]); },
+  apiSaveLandasan: function (a) { return apiSaveLandasan(a[0], a[1], a[2]); },
+  apiDeleteLandasan: function (a) { return apiDeleteLandasan(a[0], a[1]); },
   apiGetLayanan: function (a) { return apiGetLayanan(a[0]); },
   apiSaveProfil: function (a) { return apiSaveProfil(a[0], a[1], a[2]); },
   apiReviewProfil: function (a) { return apiReviewProfil(a[0], a[1], a[2], a[3]); },
@@ -579,8 +581,10 @@ function getFormasiUpdates_() {
   return out;
 }
 
+var PETA_EDITORS = ['ADMIN', 'PENGELOLA']; // boleh memutakhirkan peta jabatan & landasan perubahannya
+
 function apiSaveFormasi(token, d) {
-  return guard_(token, ['ADMIN'], function (s) {
+  return guard_(token, PETA_EDITORS, function (s) {
     var jab = intiJabatan_(String(d.jabatan || '')).slice(0, 120);
     if (!jab) throw userErr_('Nama jabatan wajib diisi.');
     var k = Number(d.kebutuhan), kelas = Number(d.kelas);
@@ -602,12 +606,48 @@ function apiSaveFormasi(token, d) {
 }
 
 function apiDeleteFormasi(token, jabatan) {
-  return guard_(token, ['ADMIN'], function (s) {
+  return guard_(token, PETA_EDITORS, function (s) {
     var sh = formasiSheet_(), v = sh.getDataRange().getValues(), key = jabKey_(jabatan);
     for (var i = v.length - 1; i >= 1; i--) if (jabKey_(v[i][0]) === key) {
       sh.deleteRow(i + 1);
       audit_(s.u, 'HAPUS_FORMASI', String(jabatan).slice(0, 120) + ' (kembali ke SK)');
     }
+    return getFormasiUpdates_();
+  });
+}
+
+/** Ubah landasan (surat dasar) untuk semua pembaruan formasi yang memakai nomor surat `lama`. */
+function apiSaveLandasan(token, lama, d) {
+  return guard_(token, PETA_EDITORS, function (s) {
+    lama = String(lama || '').trim(); d = d || {};
+    var nomor = String(d.nomor_surat || '').trim().slice(0, 80);
+    if (!lama) throw userErr_('Landasan yang diubah tidak dikenali.');
+    if (!nomor) throw userErr_('Nomor surat dasar wajib diisi.');
+    var tgl = String(d.tanggal_surat || '').trim().slice(0, 40), ins = String(d.instansi || '').trim().slice(0, 80), ket = String(d.keterangan || '').trim().slice(0, 200);
+    var lock = LockService.getScriptLock(); lock.waitLock(20000);
+    try {
+      var sh = formasiSheet_(), v = sh.getDataRange().getValues(), n = 0;
+      for (var i = 1; i < v.length; i++) if (v[i][0] && String(v[i][3]).trim() === lama) {
+        sh.getRange(i + 1, 4, 1, 6).setValues([[nomor, tgl, ins, d.keterangan == null ? v[i][6] : ket, s.u, new Date()]]); n++;
+      }
+      if (!n) throw userErr_('Tidak ada pembaruan formasi dengan surat dasar ' + lama + '.');
+    } finally { lock.releaseLock(); }
+    audit_(s.u, 'UBAH_LANDASAN_PETA', lama + (lama !== nomor ? ' → ' + nomor : '') + ' · ' + n + ' jabatan');
+    return getFormasiUpdates_();
+  });
+}
+
+/** Hapus satu landasan beserta seluruh perubahan kebutuhan yang didasarkan padanya (kembali ke angka SK). */
+function apiDeleteLandasan(token, nomor) {
+  return guard_(token, PETA_EDITORS, function (s) {
+    nomor = String(nomor || '').trim(); var n = 0;
+    var lock = LockService.getScriptLock(); lock.waitLock(20000);
+    try {
+      var sh = formasiSheet_(), v = sh.getDataRange().getValues();
+      for (var i = v.length - 1; i >= 1; i--) if (v[i][0] && String(v[i][3]).trim() === nomor) { sh.deleteRow(i + 1); n++; }
+    } finally { lock.releaseLock(); }
+    if (!n) throw userErr_('Landasan tidak ditemukan.');
+    audit_(s.u, 'HAPUS_LANDASAN_PETA', nomor + ' · ' + n + ' jabatan kembali ke SK');
     return getFormasiUpdates_();
   });
 }
@@ -761,7 +801,7 @@ function apiGetPetaJabatan(token, basis) {
     audit_(s.u, 'LIHAT_PETA_JABATAN', showNames ? 'dengan nama' : 'agregat');
     var imp = readImports_();
     return {
-      sk: PETA_SK, rows: rows, perKelas: Object.keys(kelas).map(function (k) { return kelas[k]; }).sort(function (a, b) { return b.kelas - a.kelas; }),
+      sk: PETA_SK, canEdit: PETA_EDITORS.indexOf(s.r) >= 0, rows: rows, perKelas: Object.keys(kelas).map(function (k) { return kelas[k]; }).sort(function (a, b) { return b.kelas - a.kelas; }),
       outside: showNames ? outside.sort(function (a, b) { return a.nama.localeCompare(b.nama); }) : undefined, outsideCount: outside.length, alihDaya: alihDaya,
       bagan: bagan.units, alokasi: alokasi, basis: useUpd ? 'update' : 'sk', updates: updatesAll,
       pegawaiTotal: recs.length, filteredBelmawa: anyBel && recs.length !== all.length, showNames: showNames, masked: mask,

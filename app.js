@@ -818,9 +818,10 @@
   }
 
   function renderFormasi(d) {
-    var card = $('formasiCard'), isAdmin = S.user && S.user.role === 'ADMIN';
-    show(card, !!isAdmin); if (!isAdmin) return;
+    var card = $('formasiCard'), canEdit = !!d.canEdit;
+    show(card, canEdit); if (!canEdit) return;
     var t = clear($('tblFormasi')), ups = d.updates || [];
+    renderLandasan(ups);
     append(t, h('thead', {}, h('tr', {}, ['Jabatan', 'Kelas', 'Kebutuhan', 'Dasar surat', 'Instansi', 'Diubah', ''].map(function (x, i) { return h('th', { class: i === 1 || i === 2 ? 'num' : '', text: x }); }))));
     var tb = h('tbody');
     if (!ups.length) tb.appendChild(h('tr', {}, h('td', { colspan: 7, class: 'muted', text: 'Belum ada pembaruan formasi.' })));
@@ -838,6 +839,49 @@
           } })))));
     });
     t.appendChild(tb);
+  }
+
+  /** Daftar landasan perubahan (surat dasar) — dikelompokkan per nomor surat. */
+  function renderLandasan(ups) {
+    var t = clear($('tblLandasan')), g = {}, order = [];
+    ups.forEach(function (u) {
+      var k = u.nomor_surat || '(tanpa nomor)';
+      if (!g[k]) { g[k] = { nomor: u.nomor_surat, tanggal: u.tanggal_surat, instansi: u.instansi, keterangan: u.keterangan, jab: [], waktu: u.waktu, oleh: u.diubah_oleh }; order.push(k); }
+      g[k].jab.push(u.jabatan + ' → ' + u.kebutuhan);
+    });
+    append(t, h('thead', {}, h('tr', {}, ['Surat dasar', 'Tanggal', 'Instansi', 'Perihal / keterangan', 'Jabatan yang diubah', ''].map(function (x) { return h('th', { text: x }); }))));
+    var tb = h('tbody');
+    if (!order.length) tb.appendChild(h('tr', {}, h('td', { colspan: 6, class: 'muted', text: 'Belum ada landasan perubahan. Peta mengikuti SK 181/M/KEP/2026.' })));
+    order.forEach(function (k) {
+      var L = g[k];
+      tb.appendChild(h('tr', {}, h('td', {}, h('b', { text: L.nomor || '—' })), h('td', { text: L.tanggal || '—' }), h('td', { text: L.instansi || '—' }),
+        h('td', { class: 'wraptxt', text: L.keterangan || '—' }), h('td', { class: 'wraptxt' }, h('b', { text: L.jab.length + ' jabatan: ' }), L.jab.join(' · ')),
+        h('td', {}, h('div', { class: 'row' }, h('button', { class: 'btn ghost sm', text: 'Ubah landasan', onclick: function () { landasanForm(L); } }),
+          h('button', { class: 'btn ghost sm', text: 'Hapus', onclick: function () {
+            confirmModal('Hapus landasan ' + L.nomor, [h('p', { text: 'Seluruh perubahan kebutuhan yang didasarkan pada surat ini (' + L.jab.length + ' jabatan) akan dihapus, dan kebutuhannya kembali mengikuti SK 181/M/KEP/2026.' })], 'Hapus landasan', function () {
+              loading(true); withToken('apiDeleteLandasan', L.nomor).then(function () { toast('Landasan ' + L.nomor + ' dihapus.'); loadPeta(); })
+                .catch(function (e) { toast(e.message); }).finally(function () { loading(false); });
+            }, true);
+          } })))));
+    });
+    t.appendChild(tb);
+  }
+  function landasanForm(L) {
+    var f = { nomor: h('input', { value: L.nomor || '', maxlength: 80 }), tanggal: h('input', { value: L.tanggal || '', maxlength: 40, placeholder: 'mis. 17 November 2026' }),
+      instansi: h('input', { value: L.instansi || '', maxlength: 80 }), ket: h('textarea', { maxlength: 200, rows: 2 }) };
+    f.ket.value = L.keterangan || '';
+    var err = h('div', { class: 'msg err hidden' });
+    openModal([h('h3', { text: 'Ubah landasan perubahan peta jabatan' }),
+      h('p', { class: 'hint', text: 'Perubahan berlaku untuk ' + L.jab.length + ' jabatan yang memakai surat ini: ' + L.jab.join(' · ') }),
+      h('label', {}, 'Nomor surat persetujuan / rekomendasi / keputusan', f.nomor), h('label', {}, 'Tanggal surat', f.tanggal),
+      h('label', {}, 'Instansi penerbit', f.instansi), h('label', {}, 'Perihal / keterangan', f.ket), err,
+      h('div', { class: 'row end' }, h('button', { class: 'btn ghost', text: 'Batal', onclick: closeModal }),
+        h('button', { class: 'btn primary', text: 'Simpan', onclick: function () {
+          loading(true);
+          withToken('apiSaveLandasan', L.nomor, { nomor_surat: f.nomor.value, tanggal_surat: f.tanggal.value, instansi: f.instansi.value, keterangan: f.ket.value })
+            .then(function () { closeModal(); toast('Landasan diperbarui.'); loadPeta(); })
+            .catch(function (e) { msg(err, e.message, 'err'); }).finally(function () { loading(false); });
+        } }))]);
   }
 
   $('btnFormasiAdd').addEventListener('click', function () { formasiForm(null); });

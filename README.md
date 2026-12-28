@@ -56,6 +56,8 @@ Browser (GitHub Pages: index.html, app.js)  ──POST {fn,args}──▶  Apps 
 ## Peta Jabatan
 Tab **Peta Jabatan** membandingkan kebutuhan (K) menurut Kepmen Diktisaintek Nomor 181/M/KEP/2026 (Lampiran F.2, Direktorat Pembelajaran dan Kemahasiswaan) dengan kondisi eksisting (B), yaitu pegawai di data terakhir yang jabatannya sesuai. Tab ini menampilkan grafik per jabatan dan per kelas, status kurang/terpenuhi/lebih, nama pegawai per jabatan (ADMIN/PENGELOLA), dan daftar pegawai yang jabatannya di luar peta. Data K disimpan di `PETA_UNITS` pada `apps-script/Code.gs`. Kebutuhan dapat diperbarui sesuai persetujuan instansi pembina/KemenPANRB lewat kartu **Pembaruan formasi** (ADMIN), disimpan di sheet `FORMASI_UPDATE`. Data awalnya adalah persetujuan MenPANRB B/5676/M.SM.01.00/2026 untuk JF Analis Kebijakan: Ahli Madya 3, Ahli Muda 6, Ahli Pertama 7. Pilihan "K sesuai SK" menampilkan angka SK tanpa pembaruan.
 
+- **Pemutakhiran peta jabatan**: ADMIN dan PENGELOLA dapat menambah/mengubah/menghapus pembaruan formasi, serta mengelola *landasan perubahan* per surat dasar (ubah nomor/tanggal/instansi/perihal untuk semua jabatan sekaligus, atau hapus satu landasan beserta perubahannya). Semua tercatat di log audit.
+
 ## Layanan Kepegawaian
 Tab **Layanan Kepegawaian** (ADMIN/PENGELOLA) berisi:
 - **Status kedudukan**: Aktif, BKO di tempat lain (unit/instansi dan nomor SK), atau Tugas Belajar dengan kategori *meninggalkan tugas* / *tidak meninggalkan tugas*, jangka waktu (mulai–selesai), dan nomor SK tugas belajar. Pengingat untuk tugas belajar yang berakhir ≤ 3 bulan atau sudah lewat.

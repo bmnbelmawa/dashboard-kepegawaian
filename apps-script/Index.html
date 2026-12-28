@@ -174,10 +174,14 @@
         </div>
         <div class="card hidden" id="formasiCard">
           <div class="card-h">
-            <div><h3 style="margin:0">Pembaruan formasi (persetujuan instansi pembina / KemenPANRB)</h3>
-              <div class="hint">Kebutuhan pada daftar ini menggantikan angka SK untuk jabatan yang sama. Hapus satu baris untuk kembali ke angka SK.</div></div>
+            <div><h3 style="margin:0">Pemutakhiran peta jabatan (persetujuan instansi pembina / KemenPANRB)</h3>
+              <div class="hint">Kebutuhan pada daftar ini menggantikan angka SK untuk jabatan yang sama. Hapus satu baris untuk kembali ke angka SK. Dapat dikelola oleh ADMIN dan PENGELOLA; setiap perubahan tercatat di log audit.</div></div>
             <button class="btn primary sm" id="btnFormasiAdd" type="button">+ Tambah / ubah formasi</button>
           </div>
+          <h4 class="sub-h">Landasan perubahan peta jabatan</h4>
+          <div class="hint" style="margin-bottom:8px">Surat persetujuan/rekomendasi/keputusan yang menjadi dasar perubahan kebutuhan. Ubah satu landasan untuk memperbarui semua jabatan yang memakainya.</div>
+          <div class="tbl-wrap" style="margin-bottom:16px"><table class="tbl" id="tblLandasan"></table></div>
+          <h4 class="sub-h">Rincian perubahan per jabatan</h4>
           <div class="tbl-wrap"><table class="tbl" id="tblFormasi"></table></div>
         </div>
         <div class="card hidden" id="petaOutsideCard">
@@ -267,7 +271,7 @@
           <div class="card-h"><h3>Pengguna</h3><button class="btn primary sm" id="btnAddUser">+ Tambah pengguna</button></div>
           <div class="role-help">
             <div><b>ADMIN</b>: semua fitur, termasuk impor, kelola pengguna, log audit, dan NIP lengkap.</div>
-            <div><b>PENGELOLA</b>: dashboard, daftar pegawai, serta daftar pensiun &amp; KP (NIP disamarkan).</div>
+            <div><b>PENGELOLA</b>: dashboard, layanan kepegawaian, serta pemutakhiran peta jabatan &amp; landasan perubahannya (NIP dapat disamarkan).</div>
             <div><b>PIMPINAN</b>: dashboard angka agregat saja, tanpa nama/NIP.</div>
           </div>
           <div class="tbl-wrap"><table class="tbl" id="tblUsers"></table></div>
