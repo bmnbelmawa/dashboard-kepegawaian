@@ -58,9 +58,13 @@ Tab **Peta Jabatan** membandingkan kebutuhan (K) menurut Kepmen Diktisaintek Nom
 
 - **Pemutakhiran peta jabatan**: ADMIN dan PENGELOLA dapat menambah/mengubah/menghapus pembaruan formasi, serta mengelola *landasan perubahan* per surat dasar (ubah nomor/tanggal/instansi/perihal untuk semua jabatan sekaligus, atau hapus satu landasan beserta perubahannya). Semua tercatat di log audit.
 
+## Struktur menu Layanan Kepegawaian
+
+Menu **Layanan Kepegawaian** (ADMIN & PENGELOLA) memiliki submenu: *Data pegawai* — Daftar Nominatif, Tugas Belajar, Impor Data (khusus ADMIN); *Layanan* — KGB, Kenaikan Pangkat, Satyalancana, Pensiun, Usulan & Status, Ulang Tahun. Panel lama Kelengkapan Data, Jabatan & Kelas, Data Pribadi, dan Status Kedudukan digabung ke Daftar Nominatif (filter kelengkapan/jabatan/kedudukan dan kolom Kelengkapan data).
+
 ## Daftar Nominatif (basis data utama)
 
-Tab **Daftar Nominatif** (ADMIN & PENGELOLA) menampilkan seluruh pegawai ASN dari data impor yang digabung dengan hasil pemutakhiran (nilai hasil pemutakhiran diberi tanda titik biru). Filter status, kedudukan, jenis jabatan, golongan, dan tindak lanjut (KGB, KP, Satyalancana, pensiun, tugas belajar, usulan aktif, data belum lengkap); kolom dapat dipilih per kelompok. Klik pegawai untuk membuka **kartu pegawai**: semua bagian data dengan tombol *Mutakhirkan* per bagian, *Usulkan* KGB/KP/Satyalancana/pensiun, pengaturan tugas belajar, tinjau konflik data impor, dan riwayat usulan. Semua tab memakai data yang sama, sehingga pemutakhiran di satu tab langsung berlaku di tab lain.
+Submenu **Daftar Nominatif** (ADMIN & PENGELOLA) menampilkan seluruh pegawai ASN dari data impor yang digabung dengan hasil pemutakhiran (nilai hasil pemutakhiran diberi tanda titik biru). Filter status, kedudukan, jenis jabatan, golongan, dan tindak lanjut (KGB, KP, Satyalancana, pensiun, tugas belajar, usulan aktif, data belum lengkap); kolom dapat dipilih per kelompok. Klik pegawai untuk membuka **kartu pegawai**: semua bagian data dengan tombol *Mutakhirkan* per bagian, *Usulkan* KGB/KP/Satyalancana/pensiun, pengaturan tugas belajar, tinjau konflik data impor, dan riwayat usulan. Semua tab memakai data yang sama, sehingga pemutakhiran di satu tab langsung berlaku di tab lain.
 
 ## Tugas Belajar
 

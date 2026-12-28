@@ -152,16 +152,34 @@
       var roles = b.getAttribute('data-roles');
       show(b, !roles || roles.split(',').indexOf(S.user.role) >= 0);
     });
+    document.querySelectorAll('#laySub button').forEach(function (b) {
+      var roles = b.getAttribute('data-roles');
+      show(b, !roles || roles.split(',').indexOf(S.user.role) >= 0);
+    });
     bumpIdle();
     openTab('dash');
     loadMeta().then(loadDashboard);
   }
 
   document.querySelectorAll('#tabs button').forEach(function (b) {
-    b.addEventListener('click', function () { openTab(b.getAttribute('data-tab')); });
+    b.addEventListener('click', function () { var t = b.getAttribute('data-tab'); openTab(t === 'layanan' ? (S.laySub || 'nominatif') : t); });
+  });
+  /** Menu di bawah Layanan Kepegawaian: Daftar Nominatif, Tugas Belajar, Impor Data, dan panel layanan. */
+  var LAY_GROUP = { nominatif: 1, tubel: 1, 'import': 1, layanan: 1 };
+  document.querySelectorAll('#laySub button').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var g = b.getAttribute('data-go');
+      if (g.indexOf('lay:') === 0) { S.layPanel = g.slice(4); document.querySelectorAll('#laySeg button').forEach(function (x) { x.classList.toggle('active', x.getAttribute('data-p') === S.layPanel); }); $('layCari').value = ''; openTab('layanan'); }
+      else openTab(g);
+    });
   });
   function openTab(name) {
-    document.querySelectorAll('#tabs button').forEach(function (b) { b.classList.toggle('active', b.getAttribute('data-tab') === name); });
+    var inLay = !!LAY_GROUP[name];
+    if (inLay && name !== 'import') S.laySub = name;
+    document.querySelectorAll('#tabs button').forEach(function (b) { b.classList.toggle('active', b.getAttribute('data-tab') === (inLay ? 'layanan' : name)); });
+    show($('laySub'), inLay);
+    var cur = name === 'layanan' ? 'lay:' + S.layPanel : name;
+    document.querySelectorAll('#laySub button').forEach(function (b) { b.classList.toggle('active', b.getAttribute('data-go') === cur); });
     document.querySelectorAll('.tab').forEach(function (t) { show(t, t.id === 'tab-' + name); });
     if (name === 'dash' && S.dashDirty && S.token) loadDashboard();
     if (name === 'peta') loadPeta();
@@ -258,7 +276,7 @@
       show(empty, true); show(body, false); return;
     }
     if (!d.n) { S.listRows = []; 
-      empty.textContent = S.meta && S.meta.total ? 'Tidak ada pegawai yang sesuai filter.' : 'Belum ada data pegawai.' + (S.user.role === 'ADMIN' ? ' Silakan impor file Excel melalui tab "Impor Data".' : ' Hubungi admin untuk mengimpor data.');
+      empty.textContent = S.meta && S.meta.total ? 'Tidak ada pegawai yang sesuai filter.' : 'Belum ada data pegawai.' + (S.user.role === 'ADMIN' ? ' Silakan impor file Excel melalui menu Layanan Kepegawaian › Impor Data.' : ' Hubungi admin untuk mengimpor data.');
       show(empty, true); show(body, false); return;
     }
     show(empty, false); show(body, true);
@@ -1035,7 +1053,7 @@
   }
 
   /* ================= LAYANAN KEPEGAWAIAN ================= */
-  S.layPanel = 'profil';
+  S.layPanel = 'kgb';
   $('btnLayRefresh').addEventListener('click', loadLayanan);
   $('btnLayNominatif').addEventListener('click', function () { if (S.lay) nominatifForm(); else toast('Data layanan belum dimuat.'); });
   function switchLayPanel(p, filt) {
@@ -1164,7 +1182,7 @@
     var nk = rows.filter(function (r) { return r.konflik.length; }).length;
     var al = clear($('layAlert')); show(al, nk > 0);
     if (nk) append(al, [h('span', { text: '⚠ ' + nk + ' pegawai: data impor terbaru berbeda dengan hasil pemutakhiran. ' }),
-      h('button', { type: 'button', class: 'btn warn sm', text: 'Tinjau sekarang', onclick: function () { switchLayPanel('profil', 'konflik'); } })]);
+      h('button', { type: 'button', class: 'btn warn sm', text: 'Tinjau sekarang', onclick: function () { S.nomPreset = { nomTindak: 'konflik' }; openTab('nominatif'); } })]);
     var P = S.layPanel, list = layRows(), t = clear($('tblLay'));
     show($('btnLayExport'), P !== 'profil');
     var notes = {
@@ -1581,7 +1599,7 @@
 
   /* ===================== DAFTAR NOMINATIF (basis data utama) ===================== */
   /** Setelah data pegawai berubah di tab mana pun: muat ulang tab yang aktif; tab lain memuat ulang saat dibuka. */
-  function activeTab() { var b = document.querySelector('#tabs button.active'); return b ? b.getAttribute('data-tab') : ''; }
+  function activeTab() { var b = document.querySelector('#tabs button.active'), t = b ? b.getAttribute('data-tab') : ''; return t === 'layanan' ? (S.laySub || 'layanan') : t; }
   function laySaved(reopenId) {
     S.dashDirty = true;
     var t = activeTab();
@@ -1591,8 +1609,14 @@
   }
   var NOM_GOLS = ['I/a', 'I/b', 'I/c', 'I/d', 'II/a', 'II/b', 'II/c', 'II/d', 'III/a', 'III/b', 'III/c', 'III/d', 'IV/a', 'IV/b', 'IV/c', 'IV/d', 'IV/e'];
   S.nomCols = { kedudukan: 1, jabatan: 1, kp: 1, kgb: 1 };
-  var NOM_TINDAK = [['', 'Semua (tanpa filter tindak lanjut)'], ['any', 'Semua yang perlu tindak lanjut'], ['kurang', 'Data belum lengkap'], ['konflik', '⚠ Data impor berubah'], ['kgb', 'KGB jatuh tempo ≤ 3 bulan'], ['kp', 'Memenuhi syarat KP'],
-    ['slks', 'Memenuhi syarat Satyalancana'], ['pensiun', 'Pensiun ≤ 12 bulan'], ['tubel', 'Tugas belajar berakhir ≤ 3 bulan / lewat'], ['usul', 'Punya usulan aktif'], ['upd', 'Sudah dimutakhirkan']];
+  var NOM_TINDAK = [['', 'Semua (tanpa filter tambahan)'],
+    ['Tindak lanjut', [['any', 'Semua yang perlu tindak lanjut'], ['konflik', '⚠ Data impor berubah (perlu ditinjau)'], ['kgb', 'KGB jatuh tempo ≤ 3 bulan'], ['kp', 'Memenuhi syarat KP'],
+      ['slks', 'Memenuhi syarat Satyalancana'], ['pensiun', 'Pensiun ≤ 12 bulan'], ['tubel', 'Tugas belajar berakhir ≤ 3 bulan / lewat'], ['usul', 'Punya usulan aktif']]],
+    ['Kelengkapan data', [['kurang', 'Belum lengkap (salah satu bagian)'], ['L:pendidikan', 'Pendidikan belum diisi'], ['L:tmt_gol', 'TMT golongan belum diisi'], ['L:tmt_kgb', 'TMT KGB belum diisi'],
+      ['L:slks', 'Satyalancana belum dicatat'], ['L:jabatan', 'Data jabatan belum lengkap'], ['L:pribadi', 'Data pribadi belum lengkap'], ['E:alamat', 'Alamat belum diisi'], ['E:no_hp', 'Nomor HP belum diisi'],
+      ['E:status_kawin', 'Status pernikahan belum diisi'], ['E:jml_anak', 'Jumlah anak belum diisi']]],
+    ['Jabatan & kelas', [['J:notmt', 'TMT jabatan belum diisi'], ['J:nokelas', 'Kelas jabatan belum diisi'], ['J:beda', 'Kelas berbeda dengan peta jabatan'], ['J:luar', 'Jabatan tidak ada di peta jabatan'], ['J:upd', 'Jabatan sudah dimutakhirkan']]],
+    ['Pemutakhiran', [['upd', 'Sudah dimutakhirkan'], ['noupd', 'Belum pernah dimutakhirkan']]]];
   function nomUsulan(r) { return ((S.lay && S.lay.usulan) || []).filter(function (u) { return u.nip === r.nip && u.nama === r.nama; }); }
   function nomTindak(r) {
     var t = [];
@@ -1626,12 +1650,19 @@
     var uniq = function (k) { var m = {}; rows.forEach(function (r) { if (r[k]) m[r[k]] = (m[r[k]] || 0) + 1; }); return m; };
     var st = uniq('status'), jj = uniq('jenis_jabatan'), gg = uniq('golongan');
     fill('nomStatus', [['', 'Semua status']].concat(['PNS', 'CPNS', 'PPPK'].filter(function (x) { return st[x]; }).map(function (x) { return [x, x + ' (' + st[x] + ')']; })));
-    fill('nomKed', [['', 'Semua kedudukan (aktif)'], ['Aktif', 'Aktif'], ['BKO di Tempat Lain', 'BKO di tempat lain'], ['Tugas Belajar', 'Tugas belajar'], ['purna', 'Purna tugas (' + (S.lay.purnaRows || []).length + ')']]);
+    fill('nomKed', [['', 'Semua kedudukan (aktif)'], ['Aktif', 'Aktif'], ['BKO di Tempat Lain', 'BKO di tempat lain'], ['Tugas Belajar', 'Tugas belajar'], ['lain', 'Kedudukan lain (dari data impor)'], ['purna', 'Purna tugas (' + (S.lay.purnaRows || []).length + ')']]);
     fill('nomJenis', [['', 'Semua jenis jabatan']].concat(Object.keys(jj).sort().map(function (x) { return [x, x + ' (' + jj[x] + ')']; })));
     fill('nomGol', [['', 'Semua golongan']].concat(Object.keys(gg).sort(function (a, b) { return NOM_GOLS.indexOf(b) - NOM_GOLS.indexOf(a) || a.localeCompare(b); }).map(function (x) { return [x, x + ' (' + gg[x] + ')']; })));
-    fill('nomTindak', NOM_TINDAK);
+    (function () {
+      var el = $('nomTindak'), v = el.value; clear(el);
+      NOM_TINDAK.forEach(function (o) {
+        if (typeof o[1] === 'string') el.appendChild(h('option', { value: o[0], text: o[1] }));
+        else el.appendChild(h('optgroup', { label: o[0] }, o[1].map(function (x) { return h('option', { value: x[0], text: x[1] }); })));
+      });
+      el.value = v;
+    })();
     var cb = clear($('nomCols'));
-    nomKolom().forEach(function (g) {
+    nomKolom().concat([{ id: 'lengkap', label: 'Kelengkapan data' }]).forEach(function (g) {
       if (g.fixed) return;
       var on = !!S.nomCols[g.id];
       cb.appendChild(h('button', { type: 'button', class: 'chip-btn ' + (on ? 'y' : ''), 'data-g': g.id, text: (on ? '✓ ' : '') + g.label, onclick: function () { if (S.nomCols[g.id]) delete S.nomCols[g.id]; else S.nomCols[g.id] = 1; nomFilterOptions(); renderNominatif(); } }));
@@ -1643,10 +1674,19 @@
     return base.filter(function (r) {
       if (q && (r.nama + ' ' + r.nip + ' ' + r.jabatan).toLowerCase().indexOf(q) < 0) return false;
       if (st && r.status !== st) return false;
-      if (ked && ked !== 'purna') { if (ked === 'Aktif' ? !(r.kedBase === 'Aktif' || !r.kedBase) : r.kedBase !== ked) return false; }
+      if (ked === 'lain') { if (['Aktif', 'BKO di Tempat Lain', 'Tugas Belajar', ''].indexOf(r.kedBase || '') >= 0) return false; }
+      else if (ked && ked !== 'purna') { if (ked === 'Aktif' ? !(r.kedBase === 'Aktif' || !r.kedBase) : r.kedBase !== ked) return false; }
       if (jj && r.jenis_jabatan !== jj) return false;
       if (gg && r.golongan !== gg) return false;
       if (td === 'upd') return r.upd.length > 0;
+      if (td === 'noupd') return !r.upd.length;
+      if (td.indexOf('L:') === 0) return !r.lengkap[td.slice(2)];
+      if (td.indexOf('E:') === 0) return String(r[td.slice(2)] || '') === '';
+      if (td === 'J:notmt') return !r.tmt_jabatan;
+      if (td === 'J:nokelas') return !r.kelas_jabatan;
+      if (td === 'J:beda') return !!(r.kelasPeta && r.kelas_jabatan && r.kelasPeta !== r.kelas_jabatan);
+      if (td === 'J:luar') return !r.kelasPeta;
+      if (td === 'J:upd') return !!r.jabUpdated;
       if (td === 'any') return nomTindak(r).some(function (t) { return t[2] && t[2] !== 'kurang'; });
       if (td) return nomTindak(r).some(function (t) { return t[2] === td; });
       return true;
@@ -1665,21 +1705,29 @@
       tile('Perlu tindak lanjut', cnt(function (r) { return nomTindak(r).some(function (t) { return t[2] && t[2] !== 'kurang'; }); }), setF('nomTindak', 'any')),
       tile('Data belum lengkap', cnt(function (r) { return !isLengkap(r); }), setF('nomTindak', 'kurang')),
       tile('Sudah dimutakhirkan', cnt(function (r) { return r.upd.length; }), setF('nomTindak', 'upd'))]);
+    var nk = all.filter(function (r) { return r.konflik && r.konflik.length; }).length, al = clear($('nomAlert'));
+    show(al, nk > 0 && $('nomTindak').value !== 'konflik');
+    if (nk) append(al, [h('span', { text: '⚠ ' + nk + ' pegawai: data impor terbaru berbeda dengan hasil pemutakhiran. ' }),
+      h('button', { type: 'button', class: 'btn warn sm', text: 'Tampilkan', onclick: function () { ['nomStatus', 'nomKed', 'nomJenis', 'nomGol'].forEach(function (x) { $(x).value = ''; }); $('nomTindak').value = 'konflik'; renderNominatif(); } })]);
     var groups = nomKolom().filter(function (g) { return !g.fixed && S.nomCols[g.id]; });
     var cols = []; groups.forEach(function (g) { g.cols.forEach(function (c) { cols.push(c); }); });
     $('nomNote').textContent = fmt(list.length) + ' pegawai ditampilkan' + (list.length !== all.length && $('nomKed').value !== 'purna' ? ' dari ' + fmt(all.length) : '') + ' · data per ' + (S.lay.asOf || '');
     var t = clear($('tblNom'));
     var hr1 = h('tr', {}, h('th', { rowspan: 2, text: 'No' }), h('th', { rowspan: 2, class: 'nom-first', text: 'Nama / NIP' }), h('th', { rowspan: 2, text: 'Status' }),
-      groups.map(function (g) { return h('th', { colspan: g.cols.length, class: 'grp', text: g.label }); }), h('th', { rowspan: 2, text: 'Tindak lanjut' }));
+      groups.map(function (g) { return h('th', { colspan: g.cols.length, class: 'grp', text: g.label }); }), S.nomCols.lengkap ? h('th', { rowspan: 2, text: 'Kelengkapan (klik untuk memutakhirkan)' }) : null, h('th', { rowspan: 2, text: 'Tindak lanjut' }));
     var hr2 = h('tr', {}, cols.map(function (c) { return h('th', { text: c[0] }); }));
     t.appendChild(h('thead', {}, groups.length ? [hr1, hr2] : hr1));
     var tb = h('tbody');
-    if (!list.length) tb.appendChild(h('tr', {}, h('td', { colspan: cols.length + 4, class: 'muted', text: 'Tidak ada pegawai sesuai filter.' })));
+    if (!list.length) tb.appendChild(h('tr', {}, h('td', { colspan: cols.length + 5, class: 'muted', text: 'Tidak ada pegawai sesuai filter.' })));
     list.forEach(function (r, i) {
       tb.appendChild(h('tr', { class: 'nom-row', onclick: function () { nomCard(r); } }, h('td', { class: 'num', text: String(i + 1) }),
         h('td', { class: 'nom-first' }, h('a', { href: '#', class: 'nom-name', text: r.nama, onclick: function (e) { e.preventDefault(); } }), h('div', { class: 'unit-split', text: r.nip })),
         h('td', { text: r.status }),
         cols.map(function (c) { var v = nomCell(r, c), up = c[2] && r.upd.indexOf(c[2]) >= 0 && v !== ''; return h('td', { class: /Alamat|Jabatan$|Keterangan/.test(c[0]) ? 'wraptxt' : '' }, v || h('span', { class: 'muted', text: '—' }), up ? h('span', { class: 'upd-dot', title: 'Hasil pemutakhiran' }) : null); }),
+        S.nomCols.lengkap ? h('td', {}, h('div', { class: 'chk' }, [['Jabatan', 'jabatan', 'jabatan'], ['Pendidikan', 'pendidikan', 'pendidikan'], ['Golongan', 'tmt_gol', 'kp'], ['KGB', 'tmt_kgb', 'kgb'], ['Satyalancana', 'slks', 'slks'], ['Data pribadi', 'pribadi', 'pribadi']].map(function (c) {
+          var ok = r.lengkap[c[1]];
+          return h('button', { type: 'button', class: 'chip-btn ' + (ok ? 'y' : 'n'), text: (ok ? '✓ ' : '✗ ') + c[0], title: 'Mutakhirkan ' + SEC_LABEL[c[2]].toLowerCase(), onclick: function (e) { e.stopPropagation(); profilForm(r, c[2]); } });
+        }))) : null,
         h('td', {}, nomTindak(r).map(function (x) { return h('span', { class: 'st sm ' + x[1], text: x[0] }); }))));
     });
     t.appendChild(tb);
@@ -1739,9 +1787,15 @@
     var val = function (name) { var x = document.querySelector('#modalCard input[name="' + name + '"]:checked'); return x ? x.value : ''; };
     openModal([h('h3', { text: 'Ekspor daftar nominatif' }), h('p', { class: 'hint', text: 'Kolom mengikuti pilihan kolom yang tampil: ' + groups.map(function (g) { return g.label; }).join(', ') + '.' }),
       h('h4', { text: 'Cakupan' }), h('div', { class: 'opt-col' }, radio('nxScope', 'f', 'Sesuai filter saat ini (' + fmt(list.length) + ' pegawai)', true), radio('nxScope', 'all', 'Semua pegawai ASN aktif (' + fmt(S.lay.rows.length) + ')')),
+      h('h4', { text: 'Urutan' }), h('div', { class: 'opt-col row' }, radio('nxSort', 'tampil', 'Seperti tampilan', true), radio('nxSort', 'nama', 'Nama'), radio('nxSort', 'gol', 'Golongan tertinggi'), radio('nxSort', 'kelas', 'Kelas jabatan tertinggi')),
       h('h4', { text: 'Format' }), h('div', { class: 'opt-col row' }, radio('nxFmt', 'xlsx', 'Excel (.xlsx)', true), radio('nxFmt', 'pdf', 'PDF (A4 mendatar)')),
       h('div', { class: 'row end' }, h('button', { class: 'btn ghost', text: 'Batal', onclick: closeModal }), h('button', { class: 'btn primary', text: 'Ekspor', onclick: function () {
-        var all = val('nxScope') === 'all', fm = val('nxFmt') || 'xlsx', l = all ? S.lay.rows.slice() : list.slice();
+        var all = val('nxScope') === 'all', fm = val('nxFmt') || 'xlsx', so = val('nxSort'), l = all ? S.lay.rows.slice() : list.slice();
+        if (so !== 'tampil') l.sort(function (a, b) {
+          if (so === 'gol') return NOM_GOLS.indexOf(b.golongan) - NOM_GOLS.indexOf(a.golongan) || a.nama.localeCompare(b.nama);
+          if (so === 'kelas') return (Number(b.kelas_jabatan) || 0) - (Number(a.kelas_jabatan) || 0) || a.nama.localeCompare(b.nama);
+          return a.nama.localeCompare(b.nama);
+        });
         if (!l.length) return toast('Tidak ada pegawai pada cakupan ini.');
         closeModal(); exportNominatif(l, groups, fm, all ? 'Semua pegawai ASN' : 'Daftar Nominatif (sesuai filter)');
       } }))]);

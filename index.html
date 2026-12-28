@@ -10,7 +10,7 @@
   <meta name="robots" content="noindex, nofollow">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,500..900&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=06ddd94c3b">
+  <link rel="stylesheet" href="styles.css?v=8d0dc4cabe">
 </head>
 <body>
   <!-- ===================== LOGIN ===================== -->
@@ -70,16 +70,28 @@
 
     <nav class="tabs" id="tabs">
       <button data-tab="dash" class="active">Dashboard</button>
-      <button data-tab="nominatif" data-roles="ADMIN,PENGELOLA">Daftar Nominatif</button>
       <button data-tab="peta">Peta Jabatan</button>
       <button data-tab="tim">Tim Kerja</button>
       <button data-tab="layanan" data-roles="ADMIN,PENGELOLA">Layanan Kepegawaian</button>
-      <button data-tab="tubel" data-roles="ADMIN,PENGELOLA">Tugas Belajar</button>
-      <button data-tab="import" data-roles="ADMIN">Impor Data</button>
       <button data-tab="users" data-roles="ADMIN">Pengguna</button>
       <button data-tab="audit" data-roles="ADMIN">Log Audit</button>
       <button data-tab="settings" data-roles="ADMIN">Pengaturan</button>
       <button data-tab="account">Akun Saya</button>
+    </nav>
+
+    <nav class="subtabs hidden" id="laySub" aria-label="Menu Layanan Kepegawaian">
+      <span class="sub-grp">Data pegawai</span>
+      <button type="button" data-go="nominatif">Daftar Nominatif</button>
+      <button type="button" data-go="tubel">Tugas Belajar</button>
+      <button type="button" data-go="import" data-roles="ADMIN">Impor Data</button>
+      <span class="sub-sep"></span>
+      <span class="sub-grp">Layanan</span>
+      <button type="button" data-go="lay:kgb">KGB</button>
+      <button type="button" data-go="lay:kp">Kenaikan Pangkat</button>
+      <button type="button" data-go="lay:slks">Satyalancana</button>
+      <button type="button" data-go="lay:pensiun">Pensiun</button>
+      <button type="button" data-go="lay:usulan">Usulan &amp; Status</button>
+      <button type="button" data-go="lay:ultah">Ulang Tahun</button>
     </nav>
 
     <main class="wrap">
@@ -310,6 +322,7 @@
             </div>
           </div>
           <div class="kpis kpis-sm" id="nomKpis"></div>
+          <div class="msg warn hidden" id="nomAlert"></div>
           <div class="nom-bar">
             <input id="nomCari" type="search" placeholder="Cari nama / NIP / jabatan" autocomplete="off">
             <select id="nomStatus" aria-label="Status kepegawaian"></select>
@@ -329,15 +342,11 @@
         <div class="card">
           <div class="card-h">
             <div><h3 style="margin:0">Layanan Kepegawaian</h3>
-              <div class="hint" id="layAsOf">Pemutakhiran pendidikan, kenaikan pangkat (KP), kenaikan gaji berkala (KGB), dan Satyalancana Karya Satya</div></div>
-            <div class="row"><button class="btn primary sm" id="btnLayNominatif" type="button">Ekspor nominatif (Excel/PDF)</button><button class="btn ghost sm" id="btnLayRefresh" type="button">Muat ulang</button></div>
+              <div class="hint" id="layAsOf">Pemantauan dan usulan KGB, kenaikan pangkat, Satyalancana Karya Satya, dan pensiun. Pemutakhiran data pegawai dilakukan di Daftar Nominatif.</div></div>
+            <div class="row"><button class="btn primary sm hidden" id="btnLayNominatif" type="button">Ekspor nominatif (Excel/PDF)</button><button class="btn ghost sm" id="btnLayRefresh" type="button">Muat ulang</button></div>
           </div>
-          <div class="seg" id="laySeg">
-            <button data-p="profil" class="active">Kelengkapan Data</button>
-            <button data-p="jabatan">Jabatan &amp; Kelas</button>
-            <button data-p="pribadi">Data Pribadi</button>
-            <button data-p="kedudukan">Status Kedudukan</button>
-            <button data-p="kgb">KGB</button>
+          <div class="seg hidden" id="laySeg">
+            <button data-p="kgb" class="active">KGB</button>
             <button data-p="kp">Kenaikan Pangkat</button>
             <button data-p="slks">Satyalancana</button>
             <button data-p="pensiun">Pensiun</button>
@@ -477,6 +486,6 @@
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.js"
     integrity="sha384-dug+JxfBvklEQdJ4AYuBBAIScUz0bVN73xpy273gcAwHjb3qI0fXmuYNaNfdyYJG" crossorigin="anonymous"></script>
   <script src="config.js?v=e227ca5885"></script>
-  <script src="app.js?v=c0b3078b5b"></script>
+  <script src="app.js?v=18f31c2a9c"></script>
 </body>
 </html>

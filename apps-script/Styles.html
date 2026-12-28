@@ -216,8 +216,14 @@ tr.row-hl td { background: #fff8e1; }
 .rp-tim .rp-lead { margin: 2px 0 4px; font-size: 9pt; } .rp-tim table { font-size: 8pt; } .rp-tim td.nw { white-space: nowrap; }
 .grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 16px; }
 tr.tr-total td { background: var(--cream); border-top: 2px solid var(--line); }
+.subtabs { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; padding: 8px 24px; background: #FFFDF3; border-bottom: 1px solid #F0E4B8; position: sticky; top: 57px; z-index: 4; }
+.subtabs button { border: 0; background: transparent; padding: 7px 12px; border-radius: 999px; font: inherit; font-size: 13.5px; font-weight: 600; color: #3a3a3a; cursor: pointer; }
+.subtabs button:hover { background: #FFF1C7; }
+.subtabs button.active { background: var(--blue); color: #fff; }
+.subtabs .sub-grp { font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: #8a7a3a; margin: 0 4px 0 6px; }
+.subtabs .sub-sep { width: 1px; height: 22px; background: #E6D9A8; margin: 0 8px; }
 .nom-bar { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 8px; }
-.nom-bar input { max-width: 260px; } .nom-bar select { width: auto; max-width: 240px; }
+.nom-bar input { max-width: 260px; } .nom-bar select { width: auto; max-width: 240px; } .nom-bar #nomTindak { max-width: 320px; }
 .nom-cols { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .nom-wrap { max-height: 70vh; overflow: auto; }
 .nom-tbl thead th { position: sticky; top: 0; z-index: 2; }
