@@ -824,12 +824,12 @@ var PROFIL_SHEET = 'PROFIL_LAYANAN';
 var PROFIL_FIELDS = ['nip', 'pendidikan', 'jurusan', 'tahun_lulus', 'golongan', 'tmt_gol', 'no_sk_kp', 'tmt_kgb', 'no_sk_kgb',
   'slks10', 'slks20', 'slks30', 'diubah_oleh', 'waktu', 'jabatan', 'kelas_jabatan', 'tmt_jabatan', 'no_sk_jabatan',
   'kedudukan', 'bko_tempat', 'no_sk_bko', 'tubel_kategori', 'tubel_mulai', 'tubel_selesai', 'no_sk_tubel', 'impor_snapshot',
-  'tgl_lahir', 'alamat', 'no_hp', 'status_kawin', 'jml_anak'];
-var KED_LIST = ['Aktif', 'BKO di Tempat Lain', 'Tugas Belajar'];
+  'tgl_lahir', 'alamat', 'no_hp', 'status_kawin', 'jml_anak', 'tmt_purna'];
+var KED_LIST = ['Aktif', 'BKO di Tempat Lain', 'Tugas Belajar', 'Purna Tugas'];
 var TUBEL_KAT = ['Meninggalkan tugas', 'Tidak meninggalkan tugas'];
 /** Kedudukan tampilan: tugas belajar dirinci per kategori. */
 function kedTampil_(ked, kat) { return ked === 'Tugas Belajar' && kat ? 'Tugas Belajar (' + kat.toLowerCase() + ')' : ked; }
-function kedBase_(k) { k = String(k || ''); return /^Tugas Belajar/.test(k) ? 'Tugas Belajar' : /^BKO/.test(k) ? 'BKO di Tempat Lain' : k; }
+function kedBase_(k) { k = String(k || ''); return /^Tugas Belajar/.test(k) ? 'Tugas Belajar' : /^BKO/.test(k) ? 'BKO di Tempat Lain' : /^Purna|Pensiun/i.test(k) ? 'Purna Tugas' : k; }
 // Kolom yang bisa dimutakhirkan (kolom jabatan ditambahkan di belakang agar baris lama tetap terbaca)
 var PROFIL_EDIT = PROFIL_FIELDS.filter(function (f) { return ['nip', 'diubah_oleh', 'waktu', 'impor_snapshot'].indexOf(f) < 0; });
 var USULAN_SHEET = 'USULAN_LAYANAN';
@@ -900,13 +900,13 @@ function apiGetLayanan(token) {
     var cfg = getConfig_(), now = new Date();
     var mask = s.r !== 'ADMIN' && isTrue_(cfg.MASK_NIP_PENGELOLA);
     var prof = getProfilMap_();
-    var all = readRecords_();
+    var all = readRecords_(true); // termasuk yang purna tugas (ditandai), agar statusnya dapat dilihat/dikembalikan
     var recs = all.filter(function (r) { return r.nip && (r.status === 'PNS' || r.status === 'CPNS' || r.status === 'PPPK'); });
     var periode = nextKpPeriode_(now);
     // Ulang tahun: semua pegawai (termasuk non-ASN) yang tanggal lahirnya diketahui
     var ultah = [];
     all.forEach(function (r) {
-      var t = parseIso_(r.tgl_lahir); if (!t || !r.nama) return;
+      var t = parseIso_(r.tgl_lahir); if (!t || !r.nama || r._purna) return;
       ultah.push({ nama: r.nama, nip: '', jabatan: r.jabatan ? jabFull_(r) : '', unit: r.unit_kerja && r.unit_kerja !== UNKNOWN ? tidyJab_(r.unit_kerja) : '',
         status: r.status || '', bulan: t.getMonth() + 1, tgl: t.getDate(), thn: t.getFullYear() });
     });
@@ -943,6 +943,7 @@ function apiGetLayanan(token) {
         kedudukan: r.kedudukan || '', kedBase: kedBase_(r.kedudukan), kedUpdated: !!(p && p.kedudukan),
         bko_tempat: p ? p.bko_tempat : '', no_sk_bko: p ? p.no_sk_bko : '', tubel_kategori: p ? p.tubel_kategori : '',
         tubel_mulai: p ? p.tubel_mulai : '', tubel_selesai: p ? p.tubel_selesai : '', no_sk_tubel: p ? p.no_sk_tubel : '',
+        purna: !!r._purna, tmt_purna: r.tmt_purna || (p ? p.tmt_purna : '') || '',
         tubelDays: p && p.tubel_selesai && parseIso_(p.tubel_selesai) ? Math.round((parseIso_(p.tubel_selesai) - now) / 86400000) : null, jabUpdated: !!(p && (p.jabatan || p.kelas_jabatan || p.tmt_jabatan)),
         slks10: p ? p.slks10 : '', slks20: p ? p.slks20 : '', slks30: p ? p.slks30 : '',
         masaKerja: d.mkText, mkTahun: d.mkYears,
@@ -966,14 +967,14 @@ function apiGetLayanan(token) {
 function isoDate_(d) { return d.getFullYear() + '-' + pad2_(d.getMonth() + 1) + '-' + pad2_(d.getDate()); }
 
 function findNipById_(id) {
-  var recs = readRecords_();
+  var recs = readRecords_(true);
   for (var i = 0; i < recs.length; i++) if (recs[i].nip && pegId_(recs[i].nip) === id) return recs[i];
   return null;
 }
 
 /** Bagian form pemutakhiran → kolom yang disimpan. Penyimpanan bersifat parsial per bagian. */
 var PROFIL_SECTIONS = {
-  kedudukan: ['kedudukan', 'bko_tempat', 'no_sk_bko', 'tubel_kategori', 'tubel_mulai', 'tubel_selesai', 'no_sk_tubel'],
+  kedudukan: ['kedudukan', 'bko_tempat', 'no_sk_bko', 'tubel_kategori', 'tubel_mulai', 'tubel_selesai', 'no_sk_tubel', 'tmt_purna'],
   jabatan: ['jabatan', 'kelas_jabatan', 'tmt_jabatan', 'no_sk_jabatan'],
   pendidikan: ['pendidikan', 'jurusan', 'tahun_lulus'],
   kp: ['golongan', 'tmt_gol', 'no_sk_kp'],
@@ -1009,7 +1010,7 @@ function konflikProfil_(pf, imp) {
 function writeProfil_(r, next, user) {
   var sh = layananSheet_(PROFIL_SHEET, PROFIL_FIELDS);
   if (sh.getLastColumn() < PROFIL_FIELDS.length) sh.getRange(1, 1, 1, PROFIL_FIELDS.length).setValues([PROFIL_FIELDS]).setFontWeight('bold');
-  sh.getRange('A:M').setNumberFormat('@'); sh.getRange('O:AE').setNumberFormat('@');
+  sh.getRange('A:M').setNumberFormat('@'); sh.getRange('O:AF').setNumberFormat('@');
   var old = getProfilMap_()[r.nip] || {};
   var row = PROFIL_FIELDS.map(function (f) { return f === 'nip' ? r.nip : f === 'diubah_oleh' ? user : f === 'waktu' ? new Date() : (next[f] == null ? '' : String(next[f])); });
   if (old._row) sh.getRange(old._row, 1, 1, row.length).setValues([row]); else sh.appendRow(row);
@@ -1074,7 +1075,11 @@ function apiSaveProfil(token, id, data) {
     if (sections.indexOf('kedudukan') >= 0) {
       c.kedudukan = str('kedudukan', 40);
       if (c.kedudukan && KED_LIST.indexOf(c.kedudukan) < 0) throw userErr_('Status kedudukan tidak valid.');
-      c.bko_tempat = ''; c.no_sk_bko = ''; c.tubel_kategori = ''; c.tubel_mulai = ''; c.tubel_selesai = ''; c.no_sk_tubel = '';
+      c.bko_tempat = ''; c.no_sk_bko = ''; c.tubel_kategori = ''; c.tubel_mulai = ''; c.tubel_selesai = ''; c.no_sk_tubel = ''; c.tmt_purna = '';
+      if (c.kedudukan === 'Purna Tugas') {
+        c.tmt_purna = normDate_(str('tmt_purna', 30));
+        if (!c.tmt_purna) throw userErr_('Isi TMT purna tugas (pensiun).');
+      }
       if (c.kedudukan === 'BKO di Tempat Lain') {
         c.bko_tempat = str('bko_tempat', 150); c.no_sk_bko = str('no_sk_bko', 80);
         if (!c.bko_tempat) throw userErr_('Isi unit/instansi tempat BKO.');
@@ -1182,19 +1187,65 @@ function cleanTimRow_(d) {
   return o;
 }
 
+/** Nama tanpa gelar, huruf kecil — untuk mencocokkan nama di nota dinas dengan data nominatif. */
+function normNama_(v) {
+  var x = String(v || '').split(',')[0].replace(/\b(prof|dr|drs|dra|ir|hj|h|apt|ns)\.\s*/gi, '');
+  return x.toLowerCase().replace(/[^a-z\s']/g, ' ').replace(/\s+/g, ' ').trim();
+}
+function timStatusRec_(p) {
+  if (!p) return '';
+  if (p.status === 'PNS' || p.status === 'CPNS') return 'PNS';
+  if (p.status === 'PPPK') return 'PPPK';
+  return 'Alih Daya';
+}
+
 function apiGetTimKerja(token) {
   return guard_(token, ROLES, function (s) {
     var cfg = getConfig_(), mask = s.r === 'PENGELOLA' && isTrue_(cfg.MASK_NIP_PENGELOLA), hideNip = s.r === 'PIMPINAN';
-    var byNip = {}; readRecords_().forEach(function (r) { if (r.nip) byNip[r.nip] = r; });
-    var rows = getTimRows_().map(function (t) {
-      var p = t.nip && byNip[t.nip];
-      var ked = p && p.kedudukan && !/^Aktif$/i.test(p.kedudukan) ? p.kedudukan : '';
-      return { id: t.id, tim: t.tim, sub: t.sub, peran: t.peran, jabatan: t.jabatan, kelas: t.kelas, nama: t.nama,
-        nip: hideNip ? '' : mask ? maskNip_(t.nip) : t.nip, gol: t.gol, ket: t.ket, status: timStatus_(t.gol, t.jabatan),
-        kedudukan: ked, terdata: !!p, nipValid: !t.nip || t.nip.length === 18, diubah: (t.diubah_oleh || '') + (t.waktu ? ' · ' + t.waktu : '') };
+    var recs = readRecords_(true), byNip = {}, byNama = {}, byNip17 = {};
+    recs.forEach(function (r) {
+      if (r.nip) { byNip[r.nip] = r; (byNip17[r.nip.slice(0, 17)] = byNip17[r.nip.slice(0, 17)] || []).push(r); }
+      var k = normNama_(r.nama); if (k) (byNama[k] = byNama[k] || []).push(r);
     });
+    var namaKeys = Object.keys(byNama);
+    var match = function (t) {
+      if (t.nip && byNip[t.nip]) return { p: byNip[t.nip], by: 'NIP' };
+      var k = normNama_(t.nama);
+      if (k && byNama[k] && byNama[k].length === 1) return { p: byNama[k][0], by: 'nama' };
+      if (t.nip && t.nip.length === 17 && byNip17[t.nip] && byNip17[t.nip].length === 1) return { p: byNip17[t.nip][0], by: 'NIP' };
+      var tok = k.split(' ');
+      if (tok.length >= 2) {
+        var pre = tok.slice(0, 2).join(' '), c = namaKeys.filter(function (n) { return n.indexOf(pre) === 0; });
+        if (c.length === 1 && byNama[c[0]].length === 1) return { p: byNama[c[0]][0], by: 'nama' };
+      }
+      return null;
+    };
+    var used = {};
+    var rows = getTimRows_().map(function (t) {
+      var m = match(t), p = m && m.p;
+      if (p && p.nip) used[p.nip] = 1; else if (p) used['@' + normNama_(p.nama)] = 1;
+      var nip = p && p.nip ? p.nip : t.nip;
+      var ked = p && p.kedudukan && !/^Aktif$/i.test(p.kedudukan) ? p.kedudukan : '';
+      var o = { id: t.id, tim: t.tim, sub: t.sub, peran: t.peran, ket: t.ket,
+        nama: p ? p.nama : t.nama, jabatan: p && p.jabatan ? jabFull_(p) : t.jabatan, kelas: p && p.kelas_jabatan ? String(p.kelas_jabatan) : t.kelas,
+        gol: p && p.golongan ? p.golongan : t.gol, status: p ? timStatusRec_(p) : timStatus_(t.gol, t.jabatan),
+        nip: hideNip ? '' : mask ? maskNip_(nip) : nip, nipValid: !nip || nip.length === 18,
+        kedudukan: ked, terdata: !!p, cocokVia: m ? m.by : '', purna: !!(p && p._purna), tmt_purna: p && p.tmt_purna ? p.tmt_purna : '',
+        // nilai asli di nota dinas, ditampilkan bila berbeda dari data nominatif
+        nd: p ? { nama: t.nama, jabatan: t.jabatan, gol: t.gol, nipBeda: !!(t.nip && p.nip && t.nip !== p.nip) } : null,
+        diubah: (t.diubah_oleh || '') + (t.waktu ? ' · ' + t.waktu : '') };
+      return o;
+    });
+    // pegawai aktif pada data nominatif yang belum masuk tim kerja mana pun (pimpinan tinggi tidak termasuk)
+    var belum = recs.filter(function (r) {
+      return !r._purna && r.jenis_jabatan !== 'JPT' && !/^direktur\b/i.test(String(r.jabatan || '').trim()) && !(r.nip ? used[r.nip] : used['@' + normNama_(r.nama)]);
+    }).map(function (r) {
+      return { nama: r.nama, jabatan: r.jabatan ? jabFull_(r) : '', gol: r.golongan || '', status: timStatusRec_(r), unit: r.unit_kerja && r.unit_kerja !== UNKNOWN ? tidyJab_(r.unit_kerja) : '',
+        nip: hideNip ? '' : mask ? maskNip_(r.nip) : r.nip, kedudukan: r.kedudukan && r.kedudukan !== 'Aktif' ? r.kedudukan : '' };
+    }).sort(function (a, b) { return a.nama.localeCompare(b.nama); });
     audit_(s.u, 'LIHAT_TIM_KERJA', rows.length + ' baris');
-    return { meta: getTimMeta_(), rows: rows, canEdit: PETA_EDITORS.indexOf(s.r) >= 0, masked: mask, nipHidden: hideNip, peranList: TIM_PERAN };
+    return { meta: getTimMeta_(), rows: rows, belum: belum, nominatif: recs.filter(function (r) { return !r._purna; }).length,
+      canEdit: PETA_EDITORS.indexOf(s.r) >= 0, masked: mask, nipHidden: hideNip, peranList: TIM_PERAN };
   });
 }
 
@@ -1666,6 +1717,7 @@ function normKedudukan_(v) {
   if (/DIPEKERJAKAN|DIPERBANTUKAN/.test(s)) return 'Dipekerjakan/Diperbantukan';
   if (/PEMBERHENTIAN SEMENTARA/.test(s)) return 'Pemberhentian Sementara';
   if (/MPP|MASA PERSIAPAN PENSIUN/.test(s)) return 'Masa Persiapan Pensiun';
+  if (/PURNA|PENSIUN|DIBERHENTIKAN|MENINGGAL/.test(s)) return 'Purna Tugas';
   return v.replace(/\s+/g, ' ').trim();
 }
 
@@ -1900,8 +1952,10 @@ function kelasResmi_() {
   return m;
 }
 
-function readRecords_() {
-  var KELAS = kelasResmi_();
+/** Data pegawai gabungan (impor + pemutakhiran). Pegawai yang sudah purna tugas tidak diikutkan,
+ *  kecuali denganPurna = true (dipakai layanan & tim kerja untuk menampilkan/mengembalikan statusnya). */
+function readRecords_(denganPurna) {
+  var KELAS = kelasResmi_(), today = isoDate_(new Date());
   var PROF = {};
   try { PROF = getProfilMap_(); } catch (e) { PROF = {}; }
   var sh = db_().getSheetByName(SH.DATA);
@@ -1931,6 +1985,7 @@ function readRecords_() {
       if (pf.tmt_gol) o.tmt_gol = pf.tmt_gol;
       if (pf.tmt_jabatan) o.tmt_jabatan = pf.tmt_jabatan;
       if (pf.kedudukan) o.kedudukan = kedTampil_(pf.kedudukan, pf.tubel_kategori);
+      if (pf.kedudukan === 'Purna Tugas') { o.tmt_purna = pf.tmt_purna || ''; o.kedudukan = o.tmt_purna > today ? 'Aktif' : 'Purna Tugas'; }
       ['tgl_lahir', 'alamat', 'no_hp', 'status_kawin', 'jml_anak'].forEach(function (f) { if (pf[f] !== '' && pf[f] != null) o[f] = pf[f]; });
       if (pf.jabatan && o.jenis_jabatan !== 'Alih Daya') {
         o.jabatan = pf.jabatan;
@@ -1943,7 +1998,8 @@ function readRecords_() {
     var kr = KELAS[jabKey_(intiJabatan_(o.jabatan))];
     if (kr && o.jenis_jabatan !== 'Alih Daya') { o.kelas_sumber = o.kelas_jabatan; o.kelas_jabatan = String(kr); }
     if (pf && pf.kelas_jabatan && o.jenis_jabatan !== 'Alih Daya') { if (!o.kelas_sumber) o.kelas_sumber = o.kelas_jabatan; o.kelas_jabatan = String(pf.kelas_jabatan); }
-    if (o.nama || o.nip) out.push(o);
+    o._purna = kedBase_(o.kedudukan) === 'Purna Tugas';
+    if ((o.nama || o.nip) && (denganPurna || !o._purna)) out.push(o);
   }
   return out;
 }
