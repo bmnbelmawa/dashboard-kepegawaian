@@ -213,5 +213,7 @@ tr.row-hl td { background: #fff8e1; }
 .tbl td .st { margin-right: 4px; }
 .rp-tim h2 { font-size: 11pt; margin: 12px 0 4px; } .rp-tim .rp-subh { font-size: 9.5pt; margin: 8px 0 3px; color: #0069F6; }
 .rp-tim .rp-lead { margin: 2px 0 4px; font-size: 9pt; } .rp-tim table { font-size: 8pt; } .rp-tim td.nw { white-space: nowrap; }
+.grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 16px; }
+tr.tr-total td { background: var(--cream); border-top: 2px solid var(--line); }
 .form-2.sub { background: var(--bg); border-radius: 10px; padding: 10px 12px 0; margin: 0 0 8px; }
 .form-2.sub.hidden { display: none; }

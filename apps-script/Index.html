@@ -211,6 +211,33 @@
           <div class="msg warn" style="margin-top:4px">🔒 Data internal — hanya untuk pengguna aplikasi kepegawaian. Jangan disebarluaskan atau diunggah ke tempat publik.</div>
         </div>
         <div class="kpis" id="timKpis"></div>
+        <div class="seg" id="timSeg" style="margin:0 0 14px"><button data-v="grafik" class="active" type="button">Grafik &amp; rasio sebaran</button><button data-v="daftar" type="button">Daftar per tim</button></div>
+        <div id="timGrafik">
+          <div class="grid2">
+            <div class="chart-card">
+              <div class="chart-h"><div><h4>Jumlah pegawai per tim kerja</h4><div class="sub">Komposisi status · angka di ujung = jumlah (porsi dari seluruh pegawai)</div></div></div>
+              <div class="legend" id="timLegend1"></div>
+              <div class="chart-box" id="timChart1"></div>
+            </div>
+            <div class="chart-card">
+              <div class="chart-h"><div><h4>Rasio status pegawai per tim</h4><div class="sub">Persentase PNS, PPPK, dan alih daya dalam setiap tim (100%)</div></div></div>
+              <div class="legend" id="timLegend2"></div>
+              <div class="chart-box" id="timChart2"></div>
+            </div>
+          </div>
+          <div class="chart-card" style="margin-top:16px">
+            <div class="chart-h"><div><h4>Sebaran pegawai per sub-tim (PJ / fungsi)</h4><div class="sub" id="timChart3Sub"></div></div>
+              <select id="timChart3Filter" style="max-width:300px"></select></div>
+            <div class="legend" id="timLegend3"></div>
+            <div class="chart-box" id="timChart3"></div>
+          </div>
+          <div class="card" style="margin-top:16px">
+            <h3>Rasio sebaran pegawai</h3>
+            <div class="hint" style="margin-bottom:8px">Porsi = bagian dari seluruh pegawai pada nota dinas. Beban sub-tim = rata-rata pegawai per PJ / fungsi (termasuk PJ). Rasio PNS : PPPK : alih daya dibulatkan ke bilangan sederhana.</div>
+            <div class="tbl-wrap"><table class="tbl" id="tblTimRasio"></table></div>
+          </div>
+        </div>
+        <div id="timDaftar" class="hidden">
         <div class="card">
           <div class="row" style="gap:10px">
             <input id="timCari" type="search" placeholder="Cari nama / jabatan / NIP" style="max-width:280px" autocomplete="off">
@@ -219,6 +246,7 @@
           </div>
         </div>
         <div id="timList"></div>
+        </div>
       </div>
 
       <div class="tab hidden" id="tab-layanan">

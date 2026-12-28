@@ -1615,7 +1615,115 @@
     sel.appendChild(h('option', { value: '__cek', text: '⚠ Perlu dicek (NIP tidak valid / tidak ada di data pegawai)' }));
     sel.value = cur || '';
     renderTimList();
+    renderTimCharts();
   }
+
+  /* ---------- Grafik & rasio sebaran tim kerja ---------- */
+  // Palet tervalidasi (kontras ≥ 3:1, aman buta warna) — urutan tetap: PNS, PPPK, Alih Daya
+  var TIM_SERIES = [['pns', 'PNS', '#0069F6'], ['pppk', 'PPPK', '#E8730C'], ['ad', 'Alih Daya', '#7A5AF8']];
+  var TIM_CHARTS = [];
+  function pct(a, b) { return b ? (a / b * 100) : 0; }
+  function pctTxt(v) { return (Math.round(v * 10) / 10).toString().replace('.', ',') + '%'; }
+  function gcd(a, b) { return b ? gcd(b, a % b) : a; }
+  function rasioTxt(arr) {
+    var nz = arr.filter(function (x) { return x > 0; }); if (!nz.length) return '—';
+    var g = nz.reduce(function (a, b) { return gcd(a, b); });
+    return arr.map(function (x) { return x / g; }).join(' : ');
+  }
+  /** Label: jumlah total di ujung tumpukan + angka/persen di dalam segmen yang cukup lebar. */
+  var TIM_LABELS = {
+    id: 'timLabels',
+    afterDatasetsDraw: function (chart, args, opt) {
+      var ctx = chart.ctx; ctx.save(); ctx.textBaseline = 'middle';
+      var n = chart.data.labels.length;
+      for (var i = 0; i < n; i++) {
+        var endX = 0, y = 0;
+        chart.data.datasets.forEach(function (ds, di) {
+          var el = chart.getDatasetMeta(di).data[i]; if (!el) return;
+          var v = Number(ds.data[i]) || 0; y = el.y; endX = Math.max(endX, el.x);
+          var w = Math.abs(el.x - el.base);
+          var txt = opt.percent ? pctTxt(v) : String(v);
+          ctx.font = '700 11px ' + FONT;
+          if (v && w > ctx.measureText(txt).width + 8) { ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.fillText(txt, (el.x + el.base) / 2, el.y); }
+        });
+        if (opt.totals) { ctx.font = '700 12px ' + FONT; ctx.fillStyle = COLORS.label; ctx.textAlign = 'left'; ctx.fillText(opt.totals[i], endX + 6, y); }
+      }
+      ctx.restore();
+    }
+  };
+  function timLegend(id) {
+    var lg = clear($(id));
+    TIM_SERIES.forEach(function (sr) { lg.appendChild(h('span', {}, h('i', { style: 'background:' + sr[2] }), sr[1])); });
+  }
+  function stackedChart(boxId, labels, counts, opts) {
+    var box = clear($(boxId));
+    box.style.height = Math.max(170, labels.length * (opts.rowH || 44) + 60) + 'px';
+    var cv = h('canvas', { role: 'img', 'aria-label': opts.aria }); box.appendChild(cv);
+    var o = baseOpts(true);
+    o.scales.x.stacked = true; o.scales.y.stacked = true; o.scales.x.grace = 0;
+    if (opts.percent) { o.scales.x.max = 100; o.scales.x.ticks.callback = function (v) { return v + '%'; }; }
+    o.layout = { padding: { right: opts.totals ? 92 : 12 } };
+    o.scales.y.ticks.callback = function (v) { var l = String(labels[v]); return l.length > 46 ? l.slice(0, 45) + '…' : l; };
+    o.plugins.tooltip.displayColors = true;
+    o.plugins.tooltip.callbacks.title = function (it) { return labels[it[0].dataIndex]; };
+    o.plugins.tooltip.callbacks.label = function (ctx) {
+      var c = counts[ctx.dataIndex], raw = c[TIM_SERIES[ctx.datasetIndex][0]];
+      return ctx.dataset.label + ': ' + raw + ' pegawai (' + pctTxt(pct(raw, c.n)) + ')';
+    };
+    var ch = new Chart(cv, { type: 'bar', options: o, plugins: [TIM_LABELS], data: { labels: labels, datasets: TIM_SERIES.map(function (sr) {
+      return { label: sr[1], data: counts.map(function (c) { return opts.percent ? pct(c[sr[0]], c.n) : c[sr[0]]; }), backgroundColor: sr[2],
+        borderColor: '#fff', borderWidth: { right: 2 }, borderSkipped: false, borderRadius: 0, maxBarThickness: 28, categoryPercentage: .78, barPercentage: .95 };
+    }) } });
+    ch.options.plugins.timLabels = { percent: !!opts.percent, totals: opts.totals || null };
+    ch.update('none');
+    TIM_CHARTS.push(ch);
+  }
+  function renderTimCharts() {
+    var d = S.tim; if (!d) return;
+    TIM_CHARTS.forEach(function (c) { try { c.destroy(); } catch (e) {} }); TIM_CHARTS = [];
+    var all = d.rows, tims = timGroups(all), total = all.length;
+    if (!total) { ['timChart1', 'timChart2', 'timChart3'].forEach(function (id) { clear($(id)); }); clear($('tblTimRasio')); return; }
+    ['timLegend1', 'timLegend2', 'timLegend3'].forEach(timLegend);
+    var labels = tims.map(function (t) { return t.nama; }), counts = tims.map(function (t) { return timCount(t.rows); });
+    stackedChart('timChart1', labels, counts, { aria: 'Jumlah pegawai per tim kerja', totals: counts.map(function (c) { return c.n + ' (' + pctTxt(pct(c.n, total)) + ')'; }) });
+    stackedChart('timChart2', labels, counts, { aria: 'Rasio status pegawai per tim', percent: true });
+    // sub-tim
+    var f3 = $('timChart3Filter'), cur = f3.value; clear(f3);
+    f3.appendChild(h('option', { value: '', text: 'Semua tim kerja' })); tims.forEach(function (t) { f3.appendChild(h('option', { value: t.nama, text: t.nama })); });
+    f3.value = cur || '';
+    var subL = [], subC = [];
+    tims.filter(function (t) { return !f3.value || t.nama === f3.value; }).forEach(function (t) {
+      t.subs.forEach(function (sb) { subL.push((f3.value ? '' : t.nama.replace(/^Tim Kerja /, '').replace(/^Subbagian /, 'Subbag. ') + ' › ') + sb.nama.replace(/^PJ /, '')); subC.push(timCount(sb.all)); });
+    });
+    var nSub = subC.length, avg = nSub ? subC.reduce(function (a, c) { return a + c.n; }, 0) / nSub : 0;
+    $('timChart3Sub').textContent = nSub + ' sub-tim · rata-rata ' + (Math.round(avg * 10) / 10).toString().replace('.', ',') + ' pegawai per sub-tim · angka di ujung = jumlah (porsi dalam timnya)';
+    var timTotal = {}; tims.forEach(function (t) { timTotal[t.nama] = t.rows.length; });
+    var subTimName = []; tims.filter(function (t) { return !f3.value || t.nama === f3.value; }).forEach(function (t) { t.subs.forEach(function () { subTimName.push(t.nama); }); });
+    stackedChart('timChart3', subL, subC, { aria: 'Sebaran pegawai per sub-tim', rowH: 34, totals: subC.map(function (c, i) { return c.n + ' (' + pctTxt(pct(c.n, timTotal[subTimName[i]])) + ')'; }) });
+    // tabel rasio
+    var t = clear($('tblTimRasio'));
+    var cols = ['Tim kerja', 'Jumlah', 'Porsi', 'PNS', 'PPPK', 'Alih daya', '% PNS', 'Rasio PNS : PPPK : alih daya', 'Sub-tim', 'Beban sub-tim', 'Tugas belajar'];
+    append(t, h('thead', {}, h('tr', {}, cols.map(function (c, i) { return h('th', { class: i && i !== 7 ? 'num' : '', text: c }); }))));
+    var tb = h('tbody');
+    var rowOf = function (name, rows, subs, bold) {
+      var c = timCount(rows), tub = rows.filter(function (r) { return /tubel|tugas belajar/i.test(r.ket + ' ' + r.kedudukan); }).length;
+      var beban = subs ? (Math.round(rows.filter(function (r) { return r.sub; }).length / Math.max(1, subs) * 10) / 10).toString().replace('.', ',') : '—';
+      var cells = [name, c.n, pctTxt(pct(c.n, total)), c.pns, c.pppk, c.ad, pctTxt(pct(c.pns, c.n)), rasioTxt([c.pns, c.pppk, c.ad]), subs || '—', beban, tub];
+      return h('tr', { class: bold ? 'tr-total' : '' }, cells.map(function (v, i) { return h('td', { class: i && i !== 7 ? 'num' : '' }, bold ? h('b', { text: String(v) }) : String(v)); }));
+    };
+    tims.forEach(function (tm) { tb.appendChild(rowOf(tm.nama, tm.rows, tm.subs.length)); });
+    tb.appendChild(rowOf('Seluruh pegawai', all, tims.reduce(function (a, tm) { return a + tm.subs.length; }, 0), true));
+    t.appendChild(tb);
+  }
+  $('timChart3Filter').addEventListener('change', renderTimCharts);
+  document.querySelectorAll('#timSeg button').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var v = b.getAttribute('data-v');
+      document.querySelectorAll('#timSeg button').forEach(function (x) { x.classList.toggle('active', x === b); });
+      show($('timGrafik'), v === 'grafik'); show($('timDaftar'), v === 'daftar');
+      if (v === 'grafik') renderTimCharts();
+    });
+  });
   function renderTimList() {
     var d = S.tim; if (!d) return;
     var q = $('timCari').value.trim().toLowerCase(), f = $('timFilter').value;

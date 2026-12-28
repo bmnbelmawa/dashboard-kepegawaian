@@ -60,7 +60,7 @@ Tab **Peta Jabatan** membandingkan kebutuhan (K) menurut Kepmen Diktisaintek Nom
 
 ## Tim Kerja
 
-Tab **Tim Kerja** menampilkan penempatan pegawai pada tim kerja sesuai nota dinas Direktur. Datanya **hanya** tersimpan di spreadsheet basis data (lembar `TIM_KERJA`, `TIM_KERJA_META`, arsip di `TIM_KERJA_ARSIP`) — tidak di repositori ini — dan hanya tampil setelah login. ADMIN dan PENGELOLA dapat menambah/mengubah/menghapus anggota, mengubah dasar nota dinas, serta mengganti seluruh susunan lewat *Ekspor Excel → ubah → Impor susunan baru* (susunan lama otomatis diarsipkan). PIMPINAN dapat melihat tanpa NIP.
+Tab **Tim Kerja** menampilkan penempatan pegawai pada tim kerja sesuai nota dinas Direktur. Datanya **hanya** tersimpan di spreadsheet basis data (lembar `TIM_KERJA`, `TIM_KERJA_META`, arsip di `TIM_KERJA_ARSIP`) — tidak di repositori ini — dan hanya tampil setelah login. ADMIN dan PENGELOLA dapat menambah/mengubah/menghapus anggota, mengubah dasar nota dinas, serta mengganti seluruh susunan lewat *Ekspor Excel → ubah → Impor susunan baru* (susunan lama otomatis diarsipkan). PIMPINAN dapat melihat tanpa NIP. Tampilan *Grafik & rasio sebaran* memuat jumlah pegawai per tim (komposisi PNS/PPPK/alih daya dan porsi), rasio status per tim (100%), sebaran per sub-tim, serta tabel rasio (porsi, % PNS, rasio PNS : PPPK : alih daya, beban per sub-tim, tugas belajar).
 
 ## Layanan Kepegawaian
 Tab **Layanan Kepegawaian** (ADMIN/PENGELOLA) berisi:
