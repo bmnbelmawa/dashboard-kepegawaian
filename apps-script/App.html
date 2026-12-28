@@ -1587,7 +1587,9 @@
   function loadNominatif(reopenId) {
     loading(true);
     withToken('apiGetLayanan').then(function (d) {
-      S.lay = splitPurna(d); nomFilterOptions(); renderNominatif();
+      S.lay = splitPurna(d); nomFilterOptions();
+      if (S.nomPreset) { ['nomStatus', 'nomKed', 'nomJenis', 'nomGol', 'nomTindak'].forEach(function (x) { $(x).value = S.nomPreset[x] || ''; }); $('nomCari').value = S.nomPreset.cari || ''; S.nomPreset = null; }
+      renderNominatif();
       if (reopenId) { var r = nomFind(reopenId); if (r) nomCard(r); }
     }).catch(function (e) { toast(e.message); }).finally(function () { loading(false); });
   }
@@ -1903,6 +1905,15 @@
     });
     return tims;
   }
+  /** Status tugas belajar mengikuti Daftar Nominatif (database utama); keterangan nota dinas hanya dipakai bila pegawai tidak ditemukan di nominatif. */
+  var TUBEL_RE = /tubel|tugas\s*belajar/i;
+  function timTubel(r) { return r.terdata ? /^Tugas Belajar/i.test(r.kedudukan || '') : TUBEL_RE.test(r.ket || ''); }
+  function timTubelBeda(r) { return !!(r.terdata && TUBEL_RE.test(r.ket || '') && !timTubel(r)); }
+  function timKetTxt(r) {
+    var k = String(r.ket || '');
+    if (r.terdata) k = k.replace(/(tubel|tugas\s*belajar)[^,;]*/ig, '').replace(/^[\s,;·-]+|[\s,;·-]+$/g, '');
+    return [k, r.kedudukan].filter(Boolean).join(', ');
+  }
   function renderTim() {
     var d = S.tim; if (!d) return;
     var m = d.meta || {};
@@ -1910,11 +1921,19 @@
     ['btnTimMeta', 'btnTimImport', 'btnTimAdd'].forEach(function (id) { show($(id), !!d.canEdit); });
     var all = d.rows, c = timCount(all), tims = timGroups(all);
     renderTimSync(d);
-    var tb = all.filter(function (r) { return /tubel|tugas belajar/i.test(r.ket + ' ' + r.kedudukan); }).length;
+    var tbRows = all.filter(timTubel), tb = tbRows.length, tbBeda = all.filter(timTubelBeda).length;
+    var tbKat = function (k) { return tbRows.filter(function (r) { return new RegExp(k, 'i').test(r.kedudukan || ''); }).length; };
+    var tbSub = tb ? tbKat('\\(meninggalkan') + ' meninggalkan · ' + tbKat('tidak meninggalkan') + ' tidak meninggalkan tugas' : 'sesuai Daftar Nominatif';
+    if (tb && tb - tbKat('meninggalkan') > 0) tbSub += ' · ' + (tb - tbKat('meninggalkan')) + ' kategori belum diisi';
+    if (tbBeda) tbSub += ' · ' + tbBeda + ' catatan tubel di nota dinas belum tercatat di nominatif';
     var kp = clear($('timKpis'));
     var tile = function (l, v, sub) { return h('div', { class: 'kpi' }, h('div', { class: 'k-label', text: l }), h('div', { class: 'k-val', text: v }), h('div', { class: 'k-sub', text: sub || '' })); };
     append(kp, [tile('Jumlah pegawai', fmt(c.n), tims.length + ' tim kerja / subbagian'), tile('PNS', fmt(c.pns), 'termasuk ketua & PJ'), tile('PPPK', fmt(c.pppk), ''),
-      tile('Alih daya', fmt(c.ad), ''), tile('Tugas belajar', fmt(tb), 'tercatat di nota dinas / data pegawai')]);
+      tile('Alih daya', fmt(c.ad), ''), (function () {
+        var t = tile('Tugas belajar', fmt(tb), tbSub + ' · sumber: Daftar Nominatif');
+        if (S.user && /ADMIN|PENGELOLA/.test(S.user.role || '')) { t.classList.add('clickable'); t.title = 'Buka Daftar Nominatif (filter tugas belajar)'; t.addEventListener('click', function () { S.nomPreset = { nomKed: 'Tugas Belajar' }; openTab('nominatif'); }); }
+        return t;
+      })()]);
     var sel = $('timFilter'), cur = sel.value; clear(sel);
     sel.appendChild(h('option', { value: '', text: 'Semua tim kerja' }));
     tims.forEach(function (t) { sel.appendChild(h('option', { value: t.nama, text: t.nama })); });
@@ -1990,7 +2009,7 @@
           g.appendChild(sv('circle', { cx: x + 34, cy: yy + 11, r: 4.5, fill: STC[r.status] || '#9aa0a6' }));
           var tag = isPj ? 'PJ · ' : '';
           T(x + 44, yy + 14, cut(tag + r.nama, 40), { size: 10.5, bold: isPj });
-          var extra = [r.ket, r.kedudukan].filter(Boolean).join(', ');
+          var extra = timKetTxt(r);
           T(x + 44, yy + 26, cut([r.jabatan, r.gol].filter(Boolean).join(' · ') + (extra ? ' · ' + extra : ''), 54), { size: 9, fill: extra ? '#a85b00' : '#5c5c5c' });
         });
         y += members.length * ROW + 3;
@@ -2157,7 +2176,7 @@
     append(t, h('thead', {}, h('tr', {}, cols.map(function (c, i) { return h('th', { class: i && i !== 7 ? 'num' : '', text: c }); }))));
     var tb = h('tbody');
     var rowOf = function (name, rows, subs, bold) {
-      var c = timCount(rows), tub = rows.filter(function (r) { return /tubel|tugas belajar/i.test(r.ket + ' ' + r.kedudukan); }).length;
+      var c = timCount(rows), tub = rows.filter(timTubel).length;
       var beban = subs ? (Math.round(rows.filter(function (r) { return r.sub; }).length / Math.max(1, subs) * 10) / 10).toString().replace('.', ',') : '—';
       var cells = [name, c.n, pctTxt(pct(c.n, total)), c.pns, c.pppk, c.ad, pctTxt(pct(c.pns, c.n)), rasioTxt([c.pns, c.pppk, c.ad]), subs || '—', beban, tub];
       return h('tr', { class: bold ? 'tr-total' : '' }, cells.map(function (v, i) { return h('td', { class: i && i !== 7 ? 'num' : '' }, bold ? h('b', { text: String(v) }) : String(v)); }));
@@ -2193,8 +2212,9 @@
     var flag = function (r) {
       var out = [];
       if (r.nd && r.nd.nipBeda) out.push(h('span', { class: 'st lebih', title: 'NIP pada nota dinas berbeda; dipakai NIP dari data nominatif', text: 'NIP disesuaikan' }));
-      if (r.ket) out.push(h('span', { class: 'st lebih', text: r.ket }));
-      if (r.kedudukan && !/tubel/i.test(r.ket)) out.push(h('span', { class: 'st lebih', text: r.kedudukan }));
+      var kt = timKetTxt(r); if (kt) out.push(h('span', { class: 'st lebih', title: r.terdata ? 'Kedudukan mengikuti Daftar Nominatif' : 'Keterangan nota dinas (pegawai tidak ditemukan di nominatif)', text: kt }));
+      if (timTubelBeda(r)) out.push(h('span', { class: 'st muted', title: 'Nota dinas mencatat tugas belajar, tetapi di Daftar Nominatif kedudukannya sudah tidak tugas belajar. Yang dipakai: Daftar Nominatif.', text: 'Nota dinas: ' + r.ket + ' · nominatif: bukan tubel' + (S.user && /ADMIN|PENGELOLA/.test(S.user.role || '') ? ' — buka ›' : ''),
+        onclick: S.user && /ADMIN|PENGELOLA/.test(S.user.role || '') ? function () { S.nomPreset = { cari: r.nama }; openTab('nominatif'); } : null, style: 'cursor:pointer' }));
       if (!r.nipValid) out.push(h('span', { class: 'st kurang', text: 'NIP tidak 18 digit' }));
       else if (r.status !== 'Alih Daya' && r.nip && !r.terdata) out.push(h('span', { class: 'st kurang', title: 'NIP tidak ditemukan pada data pegawai yang diimpor', text: 'tidak ada di data pegawai' }));
       return out;
@@ -2351,7 +2371,7 @@
           wrap.appendChild(h('table', {}, h('thead', {}, h('tr', {}, ['No', 'Jabatan', 'Kelas', 'Nama', showNip ? 'NIP' : null, 'Gol.', 'Ket.'].filter(Boolean).map(function (x) { return h('th', { text: x }); }))),
             h('tbody', {}, sb.all.map(function (r, i) {
               return h('tr', {}, h('td', { text: String(i + 1) }), h('td', { text: r.jabatan + (r.peran === 'Penanggung Jawab' ? ' (PJ)' : '') }), h('td', { text: r.kelas }), h('td', { text: r.nama }),
-                showNip ? h('td', { class: 'nw', text: r.nip }) : null, h('td', { text: r.gol }), h('td', { text: [r.ket, r.kedudukan].filter(Boolean).join(', ') }));
+                showNip ? h('td', { class: 'nw', text: r.nip }) : null, h('td', { text: r.gol }), h('td', { text: timKetTxt(r) }));
             }))));
         });
       });
