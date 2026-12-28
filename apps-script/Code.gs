@@ -384,7 +384,7 @@ function apiImport(token, rows, fileName) {
 /** Catat setiap cetak/unduh laporan di log audit (laporan dibuat di browser, bukan di server). */
 function apiLogReport(token, format, info) {
   return guard_(token, ROLES, function (s) {
-    var fmt = format === 'docx' ? 'Word' : format === 'xlsx' ? 'Excel' : 'PDF';
+    var fmt = format === 'docx' ? 'Word' : format === 'xlsx' ? 'Excel' : format === 'png' ? 'Gambar PNG' : format === 'svg' ? 'Gambar SVG' : 'PDF';
     var withNames = info && info.names && s.r !== 'PIMPINAN';
     audit_(s.u, 'CETAK_LAPORAN', fmt + (withNames ? ' + daftar nama' : '') + (info && info.filter ? ' | filter: ' + String(info.filter).slice(0, 120) : ''));
     return { allowNames: s.r !== 'PIMPINAN' };
@@ -1244,7 +1244,9 @@ function apiGetTimKerja(token) {
         nip: hideNip ? '' : mask ? maskNip_(r.nip) : r.nip, kedudukan: r.kedudukan && r.kedudukan !== 'Aktif' ? r.kedudukan : '' };
     }).sort(function (a, b) { return a.nama.localeCompare(b.nama); });
     audit_(s.u, 'LIHAT_TIM_KERJA', rows.length + ' baris');
-    return { meta: getTimMeta_(), rows: rows, belum: belum, nominatif: recs.filter(function (r) { return !r._purna; }).length,
+    var pimpinan = recs.filter(function (r) { return !r._purna && (r.jenis_jabatan === 'JPT' || /^direktur\b/i.test(String(r.jabatan || '').trim())); })
+      .map(function (r) { return { nama: r.nama, jabatan: r.jabatan ? jabFull_(r) : 'Direktur' }; });
+    return { meta: getTimMeta_(), rows: rows, belum: belum, pimpinan: pimpinan, nominatif: recs.filter(function (r) { return !r._purna; }).length,
       canEdit: PETA_EDITORS.indexOf(s.r) >= 0, masked: mask, nipHidden: hideNip, peranList: TIM_PERAN };
   });
 }

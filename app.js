@@ -1626,7 +1626,108 @@
     sel.value = cur || '';
     renderTimList();
     renderTimCharts();
+    if (!$('timBagan').classList.contains('hidden')) renderTimBagan();
   }
+
+  /* ---------- Bagan hierarki tim kerja (SVG) ---------- */
+  function renderTimBagan() {
+    var d = S.tim, wrap = clear($('timBaganWrap')); if (!d || !d.rows.length) return;
+    var tims = timGroups(d.rows), F = 'Inter, Arial, sans-serif';
+    var COLW = 330, GAP = 22, PAD = 24, n = tims.length, W = PAD * 2 + n * COLW + (n - 1) * GAP;
+    var ROW = 30, STC = { 'PNS': '#0069F6', 'PPPK': '#E8730C', 'Alih Daya': '#7A5AF8' };
+    var svg = sv('svg', { xmlns: SVGNS, 'font-family': F, role: 'img', 'aria-label': 'Bagan hierarki tim kerja' });
+    var bg = sv('rect', { x: 0, y: 0, width: W, height: 100, fill: '#ffffff' }); svg.appendChild(bg);
+    var g = sv('g'); svg.appendChild(g);
+    var T = function (x, y, txt, o) { o = o || {}; g.appendChild(sv('text', { x: x, y: y, 'font-size': o.size || 11, 'font-weight': o.bold ? 700 : 400, fill: o.fill || '#0F0F0F', 'text-anchor': o.anchor || 'start' }, txt)); };
+    var cut = function (t, nmax) { t = String(t || ''); return t.length > nmax ? t.slice(0, nmax - 1) + '…' : t; };
+    var line = function (x1, y1, x2, y2, c) { g.appendChild(sv('line', { x1: x1, y1: y1, x2: x2, y2: y2, stroke: c || '#0F0F0F', 'stroke-width': 1.5 })); };
+    var m = d.meta || {};
+    T(PAD, 32, 'SUSUNAN TIM KERJA DIREKTORAT PEMBELAJARAN DAN KEMAHASISWAAN', { size: 17, bold: true });
+    T(PAD, 52, (m.nomor ? 'Nota Dinas ' + m.nomor + (m.tanggal ? ', ' + m.tanggal : '') + ' · ' : '') + 'Nama, jabatan, dan golongan sesuai data nominatif · ' + timCountText(d.rows), { size: 11, fill: '#5c5c5c' });
+    // legenda
+    var lx = W - PAD - 270;
+    [['PNS', '#0069F6'], ['PPPK', '#E8730C'], ['Alih Daya', '#7A5AF8']].forEach(function (l, i) {
+      g.appendChild(sv('circle', { cx: lx + i * 90, cy: 28, r: 5, fill: l[1] })); T(lx + i * 90 + 10, 32, l[0], { size: 11, bold: true });
+    });
+    // Direktur
+    var pim = (d.pimpinan || [])[0], dw = 460, dh = 48, dx = (W - dw) / 2, dy = 74;
+    g.appendChild(sv('rect', { x: dx, y: dy, width: dw, height: dh, rx: 10, fill: '#0F0F0F' }));
+    T(W / 2, dy + 20, 'DIREKTUR PEMBELAJARAN DAN KEMAHASISWAAN', { anchor: 'middle', size: 12, bold: true, fill: '#ffffff' });
+    T(W / 2, dy + 37, pim ? cut(pim.nama, 60) : '—', { anchor: 'middle', size: 11.5, bold: true, fill: '#F9DA00' });
+    // garis ke tim
+    var busY = dy + dh + 22, colX = function (i) { return PAD + i * (COLW + GAP); };
+    line(W / 2, dy + dh, W / 2, busY);
+    line(colX(0) + COLW / 2, busY, colX(n - 1) + COLW / 2, busY);
+    var maxY = 0;
+    tims.forEach(function (t, i) {
+      var x = colX(i), y = busY + 18, cx = x + COLW / 2;
+      line(cx, busY, cx, y);
+      // kepala tim
+      g.appendChild(sv('rect', { x: x, y: y, width: COLW, height: 46, rx: 9, fill: '#0F0F0F' }));
+      T(cx, y + 19, cut(t.nama.toUpperCase(), 40), { anchor: 'middle', size: 11.5, bold: true, fill: '#ffffff' });
+      T(cx, y + 35, timCountText(t.rows), { anchor: 'middle', size: 10, fill: '#F9DA00' });
+      y += 46;
+      t.kepala.forEach(function (k) {
+        line(cx, y, cx, y + 10); y += 10;
+        g.appendChild(sv('rect', { x: x + 14, y: y, width: COLW - 28, height: 46, rx: 8, fill: '#FFF1C7', stroke: '#E6D9A8' }));
+        T(cx, y + 14, k.peran.toUpperCase(), { anchor: 'middle', size: 9, bold: true, fill: '#0069F6' });
+        T(cx, y + 28, cut(k.nama, 44), { anchor: 'middle', size: 11, bold: true });
+        T(cx, y + 40, cut([k.jabatan, k.gol].filter(Boolean).join(' · '), 56), { anchor: 'middle', size: 9.5, fill: '#5c5c5c' });
+        y += 46;
+      });
+      var spineX = x + 10, spineTop = y, lastMid = y;
+      t.subs.forEach(function (sb) {
+        y += 14;
+        var top = y;
+        // judul sub-tim
+        g.appendChild(sv('rect', { x: x + 22, y: y, width: COLW - 22, height: 22, rx: 6, fill: '#0069F6' }));
+        T(x + 30, y + 15, cut(sb.nama, 44), { size: 10.5, bold: true, fill: '#ffffff' });
+        T(x + COLW - 8, y + 15, String(sb.all.length), { size: 10.5, bold: true, fill: '#F9DA00', anchor: 'end' });
+        line(spineX, top + 11, x + 22, top + 11, '#0069F6'); lastMid = top + 11;
+        y += 22;
+        var members = sb.pj.concat(sb.rows);
+        g.appendChild(sv('rect', { x: x + 22, y: y, width: COLW - 22, height: members.length * ROW + 6, fill: '#FFFDF5', stroke: '#F0E5BF' }));
+        y += 3;
+        members.forEach(function (r, j) {
+          var yy = y + j * ROW, isPj = r.peran === 'Penanggung Jawab';
+          if (isPj) g.appendChild(sv('rect', { x: x + 23, y: yy, width: COLW - 24, height: ROW, fill: '#FFF1C7' }));
+          g.appendChild(sv('circle', { cx: x + 34, cy: yy + 11, r: 4.5, fill: STC[r.status] || '#9aa0a6' }));
+          var tag = isPj ? 'PJ · ' : '';
+          T(x + 44, yy + 14, cut(tag + r.nama, 40), { size: 10.5, bold: isPj });
+          var extra = [r.ket, r.kedudukan].filter(Boolean).join(', ');
+          T(x + 44, yy + 26, cut([r.jabatan, r.gol].filter(Boolean).join(' · ') + (extra ? ' · ' + extra : ''), 54), { size: 9, fill: extra ? '#a85b00' : '#5c5c5c' });
+        });
+        y += members.length * ROW + 3;
+      });
+      if (t.subs.length) { line(cx, spineTop, cx, spineTop + 6, '#0069F6'); line(spineX, spineTop + 6, cx, spineTop + 6, '#0069F6'); line(spineX, spineTop + 6, spineX, lastMid, '#0069F6'); }
+      maxY = Math.max(maxY, y);
+    });
+    var H = maxY + 40;
+    T(PAD, H - 14, 'INTERNAL — hanya untuk pengguna aplikasi kepegawaian. Dicetak ' + new Date().toLocaleDateString('id-ID', { dateStyle: 'long' }) + '.', { size: 9.5, fill: '#8a8a8a' });
+    svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H); svg.setAttribute('width', W); svg.setAttribute('height', H);
+    bg.setAttribute('height', H);
+    wrap.appendChild(svg); S.timSvg = svg;
+  }
+  function svgDownload(svgEl, base, fmtType) {
+    if (!svgEl) return;
+    var txt = new XMLSerializer().serializeToString(svgEl);
+    if (fmtType === 'svg') { downloadBlob(new Blob([txt], { type: 'image/svg+xml' }), base + '_' + dateTag() + '.svg'); return; }
+    var w = Number(svgEl.getAttribute('width')), hh = Number(svgEl.getAttribute('height')), scale = 2, img = new Image();
+    img.onload = function () {
+      var cv = document.createElement('canvas'); cv.width = w * scale; cv.height = hh * scale;
+      var ctx = cv.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, cv.width, cv.height); ctx.drawImage(img, 0, 0, cv.width, cv.height);
+      cv.toBlob(function (b) { downloadBlob(b, base + '_' + dateTag() + '.png'); toast('Gambar bagan diunduh.'); }, 'image/png');
+    };
+    img.onerror = function () { toast('Gagal membuat gambar. Coba unduh SVG.'); };
+    img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(txt);
+  }
+  ['png', 'svg'].forEach(function (f) {
+    $(f === 'png' ? 'btnTimBaganPng' : 'btnTimBaganSvg').addEventListener('click', function () {
+      if (!S.timSvg) return;
+      withToken('apiLogReport', f === 'png' ? 'png' : 'svg', { names: true, filter: 'Bagan tim kerja' }).catch(function () {});
+      svgDownload(S.timSvg, 'Bagan_Tim_Kerja_Belmawa', f);
+    });
+  });
 
   /** Status sinkronisasi dengan data nominatif + daftar purna tugas & pegawai yang belum ditempatkan. */
   function renderTimSync(d) {
@@ -1774,8 +1875,9 @@
     b.addEventListener('click', function () {
       var v = b.getAttribute('data-v');
       document.querySelectorAll('#timSeg button').forEach(function (x) { x.classList.toggle('active', x === b); });
-      show($('timGrafik'), v === 'grafik'); show($('timDaftar'), v === 'daftar');
+      show($('timGrafik'), v === 'grafik'); show($('timDaftar'), v === 'daftar'); show($('timBagan'), v === 'bagan');
       if (v === 'grafik') renderTimCharts();
+      if (v === 'bagan') renderTimBagan();
     });
   });
   function renderTimList() {

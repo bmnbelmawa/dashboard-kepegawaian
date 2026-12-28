@@ -212,7 +212,16 @@
           <div class="msg warn" style="margin-top:4px">🔒 Data internal — hanya untuk pengguna aplikasi kepegawaian. Jangan disebarluaskan atau diunggah ke tempat publik.</div>
         </div>
         <div class="kpis" id="timKpis"></div>
-        <div class="seg" id="timSeg" style="margin:0 0 14px"><button data-v="grafik" class="active" type="button">Grafik &amp; rasio sebaran</button><button data-v="daftar" type="button">Daftar per tim</button></div>
+        <div class="seg" id="timSeg" style="margin:0 0 14px"><button data-v="grafik" class="active" type="button">Grafik &amp; rasio sebaran</button><button data-v="daftar" type="button">Daftar per tim</button><button data-v="bagan" type="button">Bagan hierarki</button></div>
+        <div id="timBagan" class="hidden">
+          <div class="card">
+            <div class="card-h">
+              <div><h3 style="margin:0">Bagan hierarki tim kerja</h3><div class="hint" id="timBaganNote">Direktur › tim kerja / subbagian › ketua › PJ / fungsi › anggota. Titik warna = status pegawai.</div></div>
+              <div class="row"><button class="btn ghost sm" id="btnTimBaganPng" type="button">Unduh PNG</button><button class="btn ghost sm" id="btnTimBaganSvg" type="button">Unduh SVG</button></div>
+            </div>
+            <div class="bagan-wrap" id="timBaganWrap"></div>
+          </div>
+        </div>
         <div id="timGrafik">
           <div class="grid2">
             <div class="chart-card">
