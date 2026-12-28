@@ -144,6 +144,7 @@
     if (name === 'peta') loadPeta();
     if (name === 'layanan') loadLayanan();
     if (name === 'tim') loadTim();
+    if (name === 'tubel') loadTubel();
     if (name === 'import') loadImports();
     if (name === 'users') loadUsers();
     if (name === 'audit') loadAudit();
@@ -1037,7 +1038,7 @@
     pribadi: [['', 'Semua pegawai'], ['kurang', 'Belum lengkap'], ['alamat', 'Alamat belum diisi'], ['no_hp', 'Nomor HP belum diisi'], ['status_kawin', 'Status pernikahan belum diisi'], ['jml_anak', 'Jumlah anak belum diisi']],
     pensiun: [['12', 'TMT pensiun ≤ 12 bulan'], ['24', 'TMT pensiun ≤ 24 bulan'], ['60', 'TMT pensiun ≤ 5 tahun'], ['', 'Semua PNS']],
     jabatan: [['', 'Semua pegawai'], ['notmt', 'TMT jabatan belum diisi'], ['nokelas', 'Kelas jabatan belum diisi'], ['beda', 'Kelas berbeda dengan peta jabatan'], ['luar', 'Jabatan tidak ada di peta jabatan'], ['upd', 'Sudah dimutakhirkan']],
-    kedudukan: [['', 'Semua pegawai'], ['Aktif', 'Aktif'], ['BKO di Tempat Lain', 'BKO di tempat lain'], ['Tugas Belajar', 'Tugas belajar (semua)'], ['tb:Meninggalkan tugas', 'Tugas belajar – meninggalkan tugas'], ['tb:Tidak meninggalkan tugas', 'Tugas belajar – tidak meninggalkan tugas'], ['tbakhir', 'Tugas belajar berakhir ≤ 3 bulan / sudah lewat'], ['lain', 'Kedudukan lain (dari data impor)'], ['purna', 'Purna tugas (tidak dihitung di dashboard)']],
+    kedudukan: [['', 'Semua pegawai'], ['Aktif', 'Aktif'], ['BKO di Tempat Lain', 'BKO di tempat lain'], ['Tugas Belajar', 'Tugas belajar (rincian di menu Tugas Belajar)'], ['lain', 'Kedudukan lain (dari data impor)'], ['purna', 'Purna tugas (tidak dihitung di dashboard)']],
     kgb: [['3', 'Jatuh tempo ≤ 3 bulan (termasuk terlewat)'], ['6', 'Jatuh tempo ≤ 6 bulan'], ['12', 'Jatuh tempo ≤ 12 bulan'], ['', 'Semua']],
     kp: [['ok', 'Memenuhi masa 4 tahun pada periode berikut'], ['nogol', 'TMT golongan belum diisi'], ['', 'Semua PNS']],
     slks: [['ok', 'Memenuhi syarat & belum menerima'], ['10', 'X tahun'], ['20', 'XX tahun'], ['30', 'XXX tahun'], ['', 'Semua PNS']],
@@ -1147,7 +1148,7 @@
       pribadi: 'Data pribadi hanya terlihat oleh ADMIN dan PENGELOLA (tidak pernah oleh PIMPINAN). Setiap pemutakhiran dan ekspor tercatat di log audit.',
       pensiun: 'TMT pensiun = tanggal 1 bulan berikutnya setelah mencapai BUP. Siapkan berkas usulan pensiun jauh hari sesuai jadwal Biro SDM; usulan yang dibuat dapat dipantau di "Usulan & Status".',
       profil: 'Klik label kelengkapan untuk memutakhirkan bagian tersebut. Data hasil pemutakhiran disimpan terpisah dan diutamakan atas data impor, sehingga tetap ada walaupun data pegawai diimpor ulang.',
-      kedudukan: 'Status kedudukan hasil pemutakhiran diutamakan atas data impor dan langsung dipakai di Dashboard (grafik & filter Kedudukan) serta daftar nama di Peta Jabatan. Tugas belajar dirinci: meninggalkan tugas / tidak meninggalkan tugas.',
+      kedudukan: 'Status kedudukan hasil pemutakhiran diutamakan atas data impor dan langsung dipakai di Dashboard (grafik & filter Kedudukan) serta daftar nama di Peta Jabatan. Rincian dan pemutakhiran tugas belajar ada di menu Tugas Belajar.',
       jabatan: 'Nama jabatan, kelas jabatan, dan TMT jabatan hasil pemutakhiran diutamakan atas data impor dan langsung dipakai di Dashboard & Peta Jabatan. Kelas peta = Kepmen 181/M/KEP/2026 beserta pembaruan formasi.',
       kgb: 'KGB berikutnya = TMT KGB terakhir + 2 tahun. Bila TMT KGB belum diisi, tanggal diperkirakan dari TMT CPNS (bertanda "perkiraan") — mutakhirkan agar akurat.',
       kp: 'KP reguler periode ' + d.periodeKp + ': PNS dengan masa dalam golongan ≥ 4 tahun. Belum memperhitungkan ijazah, SKP, atau batas golongan jabatan.',
@@ -1553,6 +1554,157 @@
     }).catch(function (e) { toast(e.message); }).finally(function () { loading(false); });
   }
   function d8(dt) { var B = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember']; return dt.getDate() + ' ' + B[dt.getMonth()] + ' ' + dt.getFullYear(); }
+
+  /* ===================== TUGAS BELAJAR ===================== */
+  var TUBEL_KAT = ['Meninggalkan tugas', 'Tidak meninggalkan tugas'];
+  var TUBEL_JEN = ['D3', 'D4', 'S1', 'S2', 'S3', 'Profesi', 'Spesialis'];
+  S.tubelF = '';
+  function loadTubel() {
+    loading(true);
+    withToken('apiGetLayanan').then(function (d) { S.lay = splitPurna(d); renderTubel(); })
+      .catch(function (e) { toast(e.message); }).finally(function () { loading(false); });
+  }
+  function tbBtn(label, fn, cls) { return h('button', { type: 'button', class: 'btn sm ' + (cls || 'ghost'), text: label, onclick: fn }); }
+  function tubelRows() { return ((S.lay && S.lay.rows) || []).filter(function (r) { return r.kedBase === 'Tugas Belajar'; }); }
+  function tubelLengkap(r) { return !!(r.tubel_kategori && r.tubel_mulai && r.tubel_selesai && r.no_sk_tubel && r.tubel_jenjang && r.tubel_pt); }
+  function renderTubel() {
+    var all = tubelRows(), f = S.tubelF, q = $('tubelCari').value.trim().toLowerCase();
+    var cnt = function (fn) { return all.filter(fn).length; };
+    var kp = clear($('tubelKpis'));
+    var tile = function (l, v, sub, cls, ff) {
+      var t = h('div', { class: 'kpi clickable', title: 'Tampilkan daftar', onclick: function () { setTubelF(ff); } }, h('div', { class: 'k-label', text: l }), h('div', { class: 'k-val', text: fmt(v) }), h('div', { class: 'k-sub ' + (cls || ''), text: sub || '' }));
+      return t;
+    };
+    var akhir = cnt(function (r) { return r.tubelDays != null && r.tubelDays >= 0 && r.tubelDays <= 92; }), lewat = cnt(function (r) { return r.tubelDays != null && r.tubelDays < 0; });
+    var kosong = cnt(function (r) { return !tubelLengkap(r); });
+    append(kp, [tile('Pegawai tugas belajar', all.length, 'ASN aktif berstatus tubel', '', ''),
+      tile('Meninggalkan tugas', cnt(function (r) { return r.tubel_kategori === TUBEL_KAT[0]; }), 'dibebaskan dari tugas jabatan', '', TUBEL_KAT[0]),
+      tile('Tidak meninggalkan tugas', cnt(function (r) { return r.tubel_kategori === TUBEL_KAT[1]; }), 'tetap melaksanakan tugas jabatan', '', TUBEL_KAT[1]),
+      tile('Berakhir ≤ 3 bulan', akhir, akhir ? 'siapkan pengaktifan kembali' : '—', akhir ? 'status-warn' : '', 'akhir'),
+      tile('Sudah lewat masa tubel', lewat, lewat ? '⚠ perlu aktif kembali / perpanjangan' : '—', lewat ? 'status-warn' : '', 'lewat'),
+      tile('Data belum lengkap', kosong, 'kategori, jangka waktu, SK, jenjang, atau PT', kosong ? 'status-warn' : '', 'kosong')]);
+    var list = all.filter(function (r) {
+      if (f && TUBEL_KAT.indexOf(f) >= 0 && r.tubel_kategori !== f) return false;
+      if (f === 'akhir' && !(r.tubelDays != null && r.tubelDays >= 0 && r.tubelDays <= 92)) return false;
+      if (f === 'lewat' && !(r.tubelDays != null && r.tubelDays < 0)) return false;
+      if (f === 'kosong' && tubelLengkap(r)) return false;
+      return !q || (r.nama + ' ' + r.nip + ' ' + (r.tubel_pt || '') + ' ' + (r.tubel_prodi || '')).toLowerCase().indexOf(q) >= 0;
+    }).sort(function (a, b) { return (a.tubelDays == null ? 1e9 : a.tubelDays) - (b.tubelDays == null ? 1e9 : b.tubelDays); });
+    $('tubelNote').textContent = list.length + ' dari ' + all.length + ' pegawai tugas belajar · diurutkan dari masa tubel yang paling cepat berakhir';
+    var t = clear($('tblTubel'));
+    append(t, h('thead', {}, h('tr', {}, ['Nama', 'Kategori', 'Pendidikan yang ditempuh', 'Jangka waktu', 'SK tugas belajar', ''].map(function (c) { return h('th', { text: c }); }))));
+    var tb = h('tbody');
+    if (!list.length) tb.appendChild(h('tr', {}, h('td', { colspan: 6, class: 'muted', text: all.length ? 'Tidak ada pegawai pada kriteria ini.' : 'Belum ada pegawai berstatus tugas belajar. Gunakan "+ Tambah tugas belajar".' })));
+    list.forEach(function (r) {
+      var dd = r.tubelDays, st = dd == null ? h('span', { class: 'st kurang', text: 'jangka waktu belum diisi' }) : dd < 0 ? h('span', { class: 'st kurang', text: '⚠ Lewat ' + (-dd) + ' hari' }) : dd <= 92 ? h('span', { class: 'st lebih', text: dd + ' hari lagi' }) : h('span', { class: 'st pas', text: Math.round(dd / 30.5) + ' bulan lagi' });
+      var kat = r.tubel_kategori ? h('span', { class: 'st ' + (r.tubel_kategori === TUBEL_KAT[0] ? 'lebih' : 'pas'), text: r.tubel_kategori }) : h('span', { class: 'st kurang', text: 'belum diisi' });
+      var studi = [r.tubel_jenjang, r.tubel_prodi].filter(Boolean).join(' ') || '—';
+      tb.appendChild(h('tr', {}, h('td', {}, h('b', { text: r.nama }), h('div', { class: 'unit-split', text: r.nip + ' · ' + r.jabatan + (r.golongan ? ' · ' + r.golongan : '') })),
+        h('td', {}, kat), h('td', {}, h('div', { text: studi }), h('div', { class: 'unit-split', text: [r.tubel_pt, r.tubel_negara].filter(Boolean).join(' · ') + (r.tubel_biaya ? ' · biaya: ' + r.tubel_biaya : '') })),
+        h('td', {}, h('div', { text: r.tubel_mulai ? r.tubel_mulai + ' s.d. ' + (r.tubel_selesai || '?') : '—' }), st),
+        h('td', { text: r.no_sk_tubel || '—' }),
+        h('td', {}, h('div', { class: 'row' }, tbBtn('Mutakhirkan', function () { tubelForm(r); }, 'primary'), tbBtn('Aktif kembali', function () { tubelSelesai(r); })))));
+    });
+    t.appendChild(tb);
+    document.querySelectorAll('#tubelSeg button').forEach(function (b) { b.classList.toggle('active', b.getAttribute('data-f') === f); });
+  }
+  function setTubelF(f) { S.tubelF = f || ''; renderTubel(); }
+  document.querySelectorAll('#tubelSeg button').forEach(function (b) { b.addEventListener('click', function () { setTubelF(b.getAttribute('data-f')); }); });
+  $('tubelCari').addEventListener('input', renderTubel);
+
+  function tubelForm(r) {
+    var rows = (S.lay && S.lay.rows) || [];
+    var inp = function (v, o) { return h('input', Object.assign({ value: v || '' }, o || {})); };
+    var full = { style: 'grid-column:1/-1' }, target = r, err = h('div', { class: 'msg err hidden' });
+    var pick = null, pickInfo = h('div', { class: 'hint', style: 'grid-column:1/-1' });
+    if (!r) {
+      var dl = h('datalist', { id: 'dlTubelPeg' }, rows.filter(function (x) { return x.kedBase !== 'Tugas Belajar'; }).map(function (x) { return h('option', { value: x.nama + ' — ' + x.nip }); }));
+      pick = inp('', { list: 'dlTubelPeg', placeholder: 'ketik nama atau NIP pegawai' });
+      pick.addEventListener('change', function () {
+        var v = pick.value; target = rows.filter(function (x) { return v === x.nama + ' — ' + x.nip; })[0] || null;
+        pickInfo.textContent = target ? target.jabatan + (target.golongan ? ' · ' + target.golongan : '') + (target.kedBase && target.kedBase !== 'Aktif' ? ' · kedudukan saat ini: ' + target.kedBase : '') : 'Pilih pegawai dari daftar.';
+      });
+    }
+    var x = r || {};
+    var kat = x.tubel_kategori || '';
+    var katBox = h('div', { class: 'kat-pick', style: 'grid-column:1/-1' }, TUBEL_KAT.map(function (k) {
+      var id = 'kat' + k.length;
+      var el = h('label', { class: 'kat-opt' + (kat === k ? ' on' : '') }, h('input', { type: 'radio', name: 'tubelKat', value: k, checked: kat === k ? true : null }),
+        h('b', { text: k }), h('span', { class: 'hint', text: k === TUBEL_KAT[0] ? 'Dibebaskan dari tugas jabatan selama masa studi.' : 'Tetap melaksanakan tugas jabatan sambil menempuh studi.' }));
+      el.addEventListener('change', function () { document.querySelectorAll('#modalCard .kat-opt').forEach(function (o) { o.classList.toggle('on', o.querySelector('input').checked); }); });
+      return el;
+    }));
+    var jen = h('select', {}, h('option', { value: '', text: '— pilih —' }), TUBEL_JEN.map(function (j) { return h('option', { value: j, text: j }); })); jen.value = x.tubel_jenjang || '';
+    var neg = h('select', {}, h('option', { value: '', text: '— pilih —' }), ['Dalam negeri', 'Luar negeri'].map(function (j) { return h('option', { value: j, text: j }); }));
+    var negTxt = inp('', { maxlength: 60, placeholder: 'nama negara (untuk luar negeri)' });
+    var nv = x.tubel_negara || ''; if (/^Dalam negeri/.test(nv)) neg.value = 'Dalam negeri'; else if (nv) { neg.value = 'Luar negeri'; negTxt.value = nv.replace(/^Luar negeri\s*[-–:·]?\s*/, ''); }
+    var fk = { tubel_prodi: inp(x.tubel_prodi, { maxlength: 120, placeholder: 'mis. Magister Kebijakan Publik' }), tubel_pt: inp(x.tubel_pt, { maxlength: 150, placeholder: 'nama perguruan tinggi' }),
+      tubel_biaya: inp(x.tubel_biaya, { maxlength: 120, placeholder: 'mis. LPDP, BPI, mandiri' }),
+      tubel_mulai: inp(x.tubel_mulai, { type: 'date' }), tubel_selesai: inp(x.tubel_selesai, { type: 'date' }), no_sk_tubel: inp(x.no_sk_tubel, { maxlength: 80 }) };
+    openModal([h('h3', { text: r ? 'Pemutakhiran tugas belajar' : 'Tambah pegawai tugas belajar' }), r ? h('p', { class: 'hint', text: r.nama + ' · ' + r.nip + ' · ' + r.jabatan }) : null,
+      h('div', { class: 'form-2' }, pick ? [dl, h('label', full, 'Pegawai', pick), pickInfo] : null,
+        h('h4', { text: 'Kategori tugas belajar' }), katBox,
+        h('h4', { text: 'Pendidikan yang ditempuh' }), h('label', {}, 'Jenjang', jen), h('label', {}, 'Program studi', fk.tubel_prodi),
+        h('label', full, 'Perguruan tinggi', fk.tubel_pt), h('label', {}, 'Lokasi', neg), h('label', {}, 'Negara', negTxt), h('label', full, 'Sumber biaya / beasiswa', fk.tubel_biaya),
+        h('h4', { text: 'Jangka waktu & dasar' }), h('label', {}, 'Mulai', fk.tubel_mulai), h('label', {}, 'Selesai', fk.tubel_selesai), h('label', full, 'Nomor SK tugas belajar', fk.no_sk_tubel)), err,
+      h('div', { class: 'row end' }, h('button', { class: 'btn ghost', text: 'Batal', onclick: closeModal }),
+        h('button', { class: 'btn primary', text: 'Simpan', onclick: function () {
+          if (!target) return msg(err, 'Pilih pegawai terlebih dahulu.', 'err');
+          var ck = document.querySelector('#modalCard input[name=tubelKat]:checked');
+          var data = { kedudukan: 'Tugas Belajar', tubel_kategori: ck ? ck.value : '', tubel_jenjang: jen.value,
+            tubel_negara: neg.value === 'Luar negeri' ? 'Luar negeri' + (negTxt.value.trim() ? ' – ' + negTxt.value.trim() : '') : neg.value,
+            bko_tempat: '', no_sk_bko: '', tmt_purna: '' };
+          Object.keys(fk).forEach(function (k) { data[k] = fk[k].value.trim(); });
+          loading(true);
+          withToken('apiSaveProfil', target.id, data).then(function () { closeModal(); toast('Data tugas belajar ' + target.nama + ' tersimpan.'); loadTubel(); })
+            .catch(function (e) { msg(err, e.message, 'err'); }).finally(function () { loading(false); });
+        } }))]);
+    $('modalCard').classList.add('wide');
+    (pick || jen).focus();
+  }
+  function tubelSelesai(r) {
+    confirmModal('Aktif kembali: ' + r.nama, [h('p', { text: 'Status tugas belajar ' + r.nama + ' diakhiri dan kedudukannya menjadi Aktif. Data tubel sebelumnya tetap tercatat di riwayat perubahan (lembar RIWAYAT_PROFIL).' })], 'Aktifkan kembali', function () {
+      loading(true);
+      withToken('apiSaveProfil', r.id, { kedudukan: 'Aktif', bko_tempat: '', no_sk_bko: '', tubel_kategori: '', tubel_mulai: '', tubel_selesai: '', no_sk_tubel: '', tmt_purna: '', tubel_jenjang: '', tubel_prodi: '', tubel_pt: '', tubel_negara: '', tubel_biaya: '' })
+        .then(function () { toast(r.nama + ' aktif kembali.'); loadTubel(); }).catch(function (e) { toast(e.message); }).finally(function () { loading(false); });
+    });
+  }
+  $('btnTubelAdd').addEventListener('click', function () { if (!S.lay) return toast('Data belum dimuat.'); tubelForm(null); });
+  var TUBEL_COLS = [['Nama', 'nama'], ['NIP', 'nip'], ['Jabatan', 'jabatan'], ['Golongan', 'golongan'], ['Kategori', 'tubel_kategori'], ['Jenjang', 'tubel_jenjang'], ['Program studi', 'tubel_prodi'],
+    ['Perguruan tinggi', 'tubel_pt'], ['Lokasi', 'tubel_negara'], ['Sumber biaya', 'tubel_biaya'], ['Mulai', 'tubel_mulai'], ['Selesai', 'tubel_selesai'], ['Nomor SK', 'no_sk_tubel']];
+  $('btnTubelXlsx').addEventListener('click', function () {
+    var list = tubelRows(); if (!list.length) return toast('Belum ada data tugas belajar.');
+    loading(true);
+    withToken('apiLogReport', 'xlsx', { names: true, filter: 'Tugas belajar · ' + list.length + ' pegawai' }).then(ensureXlsx).then(function () {
+      var aoa = [['No'].concat(TUBEL_COLS.map(function (c) { return c[0]; }))].concat(list.map(function (r, i) { return [i + 1].concat(TUBEL_COLS.map(function (c) { return r[c[1]] || ''; })); }));
+      var ws = XLSX.utils.aoa_to_sheet(aoa); ws['!cols'] = [{ wch: 4 }].concat(TUBEL_COLS.map(function (c) { return { wch: /Nama|Jabatan|Program|Perguruan/.test(c[0]) ? 30 : 16 }; }));
+      var wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Tugas Belajar');
+      XLSX.writeFile(wb, 'Nominatif_Tugas_Belajar_' + dateTag() + '.xlsx'); toast('Nominatif tugas belajar diunduh.');
+    }).catch(function (e) { toast(e.message); }).finally(function () { loading(false); });
+  });
+  $('btnTubelPdf').addEventListener('click', function () {
+    var list = tubelRows(); if (!list.length) return toast('Belum ada data tugas belajar.');
+    var by = (S.user && (S.user.nama || S.user.username)) || '', at = new Date().toLocaleString('id-ID', { dateStyle: 'long', timeStyle: 'short' });
+    loading(true);
+    withToken('apiLogReport', 'pdf', { names: true, filter: 'Tugas belajar · ' + list.length + ' pegawai' }).then(function () {
+      var area = clear($('printArea'));
+      var wrap = h('div', { class: 'rp rp-land rp-nom' }, h('div', { class: 'rp-head' },
+        h('div', {}, h('div', { class: 'rp-title', text: 'Nominatif Pegawai Tugas Belajar' }), h('div', { class: 'rp-sub', text: (S.meta && S.meta.satker) || '' }),
+          h('div', { class: 'rp-sub', text: list.length + ' pegawai · ' + TUBEL_KAT.map(function (k) { return k + ': ' + list.filter(function (r) { return r.tubel_kategori === k; }).length; }).join(' · ') })),
+        h('div', { class: 'rp-meta' }, h('div', { class: 'rp-conf', text: 'RAHASIA' }), h('div', { text: 'Dicetak oleh ' + by }), h('div', { text: at }))));
+      TUBEL_KAT.concat(['']).forEach(function (k) {
+        var sub = list.filter(function (r) { return (r.tubel_kategori || '') === k; }); if (!sub.length) return;
+        wrap.appendChild(h('h2', { text: (k || 'Kategori belum diisi') + ' (' + sub.length + ')' }));
+        wrap.appendChild(h('table', {}, h('thead', {}, h('tr', {}, ['No'].concat(TUBEL_COLS.filter(function (c) { return c[1] !== 'tubel_kategori'; }).map(function (c) { return c[0]; })).map(function (x) { return h('th', { text: x }); }))),
+          h('tbody', {}, sub.map(function (r, i) { return h('tr', {}, [h('td', { text: String(i + 1) })].concat(TUBEL_COLS.filter(function (c) { return c[1] !== 'tubel_kategori'; }).map(function (c) { return h('td', { class: /mulai|selesai|nip/.test(c[1]) ? 'nw' : '', text: r[c[1]] || '' }); }))); }))));
+      });
+      wrap.appendChild(h('div', { class: 'rp-foot', text: 'RAHASIA — dokumen kepegawaian internal. Dicetak oleh ' + by + ', ' + at + '.' }));
+      area.appendChild(wrap);
+      document.body.classList.add('printing');
+      var done = function () { document.body.classList.remove('printing'); clear($('printArea')); window.removeEventListener('afterprint', done); };
+      window.addEventListener('afterprint', done); setTimeout(function () { window.print(); }, 150);
+    }).catch(function (e) { toast(e.message); }).finally(function () { loading(false); });
+  });
 
   /* ===================== TIM KERJA ===================== */
   function timCount(list) {

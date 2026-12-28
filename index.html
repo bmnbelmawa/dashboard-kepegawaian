@@ -10,7 +10,7 @@
   <meta name="robots" content="noindex, nofollow">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,500..900&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=600acfc169">
+  <link rel="stylesheet" href="styles.css?v=1233d667d1">
 </head>
 <body>
   <!-- ===================== LOGIN ===================== -->
@@ -73,6 +73,7 @@
       <button data-tab="peta">Peta Jabatan</button>
       <button data-tab="tim">Tim Kerja</button>
       <button data-tab="layanan" data-roles="ADMIN,PENGELOLA">Layanan Kepegawaian</button>
+      <button data-tab="tubel" data-roles="ADMIN,PENGELOLA">Tugas Belajar</button>
       <button data-tab="import" data-roles="ADMIN">Impor Data</button>
       <button data-tab="users" data-roles="ADMIN">Pengguna</button>
       <button data-tab="audit" data-roles="ADMIN">Log Audit</button>
@@ -197,6 +198,38 @@
       </div>
 
       <!-- LAYANAN KEPEGAWAIAN -->
+      <div class="tab hidden" id="tab-tubel">
+        <div class="card">
+          <div class="card-h">
+            <div>
+              <h3 style="margin:0">Tugas Belajar</h3>
+              <div class="hint">Pemantauan dan pemutakhiran pegawai tugas belajar dengan dua kategori: <b>meninggalkan tugas</b> dan <b>tidak meninggalkan tugas</b>. Data tersimpan di basis data privat dan dipakai juga di Dashboard (Kedudukan), Peta Jabatan, dan Tim Kerja.</div>
+            </div>
+            <div class="row">
+              <button class="btn ghost sm" id="btnTubelXlsx" type="button">Ekspor Excel</button>
+              <button class="btn ghost sm" id="btnTubelPdf" type="button">Cetak PDF</button>
+              <button class="btn primary sm" id="btnTubelAdd" type="button">+ Tambah tugas belajar</button>
+            </div>
+          </div>
+        </div>
+        <div class="kpis" id="tubelKpis"></div>
+        <div class="card">
+          <div class="seg" id="tubelSeg" style="margin-bottom:12px">
+            <button data-f="" class="active" type="button">Semua</button>
+            <button data-f="Meninggalkan tugas" type="button">Meninggalkan tugas</button>
+            <button data-f="Tidak meninggalkan tugas" type="button">Tidak meninggalkan tugas</button>
+            <button data-f="akhir" type="button">Berakhir ≤ 3 bulan</button>
+            <button data-f="lewat" type="button">Sudah lewat masa tubel</button>
+            <button data-f="kosong" type="button">Kategori / data belum lengkap</button>
+          </div>
+          <div class="row" style="gap:10px;margin-bottom:8px">
+            <input id="tubelCari" type="search" placeholder="Cari nama / NIP / perguruan tinggi" style="max-width:300px" autocomplete="off">
+            <span class="hint" id="tubelNote"></span>
+          </div>
+          <div class="tbl-wrap"><table class="tbl" id="tblTubel"></table></div>
+        </div>
+      </div>
+
       <div class="tab hidden" id="tab-tim">
         <div class="card">
           <div class="card-h">
@@ -416,6 +449,6 @@
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.js"
     integrity="sha384-dug+JxfBvklEQdJ4AYuBBAIScUz0bVN73xpy273gcAwHjb3qI0fXmuYNaNfdyYJG" crossorigin="anonymous"></script>
   <script src="config.js?v=e227ca5885"></script>
-  <script src="app.js?v=92bb2b8ff5"></script>
+  <script src="app.js?v=00b29b4931"></script>
 </body>
 </html>

@@ -824,7 +824,9 @@ var PROFIL_SHEET = 'PROFIL_LAYANAN';
 var PROFIL_FIELDS = ['nip', 'pendidikan', 'jurusan', 'tahun_lulus', 'golongan', 'tmt_gol', 'no_sk_kp', 'tmt_kgb', 'no_sk_kgb',
   'slks10', 'slks20', 'slks30', 'diubah_oleh', 'waktu', 'jabatan', 'kelas_jabatan', 'tmt_jabatan', 'no_sk_jabatan',
   'kedudukan', 'bko_tempat', 'no_sk_bko', 'tubel_kategori', 'tubel_mulai', 'tubel_selesai', 'no_sk_tubel', 'impor_snapshot',
-  'tgl_lahir', 'alamat', 'no_hp', 'status_kawin', 'jml_anak', 'tmt_purna'];
+  'tgl_lahir', 'alamat', 'no_hp', 'status_kawin', 'jml_anak', 'tmt_purna',
+  'tubel_jenjang', 'tubel_prodi', 'tubel_pt', 'tubel_negara', 'tubel_biaya'];
+var TUBEL_JENJANG = ['D3', 'D4', 'S1', 'S2', 'S3', 'Profesi', 'Spesialis'];
 var KED_LIST = ['Aktif', 'BKO di Tempat Lain', 'Tugas Belajar', 'Purna Tugas'];
 var TUBEL_KAT = ['Meninggalkan tugas', 'Tidak meninggalkan tugas'];
 /** Kedudukan tampilan: tugas belajar dirinci per kategori. */
@@ -943,6 +945,7 @@ function apiGetLayanan(token) {
         kedudukan: r.kedudukan || '', kedBase: kedBase_(r.kedudukan), kedUpdated: !!(p && p.kedudukan),
         bko_tempat: p ? p.bko_tempat : '', no_sk_bko: p ? p.no_sk_bko : '', tubel_kategori: p ? p.tubel_kategori : '',
         tubel_mulai: p ? p.tubel_mulai : '', tubel_selesai: p ? p.tubel_selesai : '', no_sk_tubel: p ? p.no_sk_tubel : '',
+        tubel_jenjang: p ? p.tubel_jenjang : '', tubel_prodi: p ? p.tubel_prodi : '', tubel_pt: p ? p.tubel_pt : '', tubel_negara: p ? p.tubel_negara : '', tubel_biaya: p ? p.tubel_biaya : '',
         purna: !!r._purna, tmt_purna: r.tmt_purna || (p ? p.tmt_purna : '') || '',
         tubelDays: p && p.tubel_selesai && parseIso_(p.tubel_selesai) ? Math.round((parseIso_(p.tubel_selesai) - now) / 86400000) : null, jabUpdated: !!(p && (p.jabatan || p.kelas_jabatan || p.tmt_jabatan)),
         slks10: p ? p.slks10 : '', slks20: p ? p.slks20 : '', slks30: p ? p.slks30 : '',
@@ -974,7 +977,8 @@ function findNipById_(id) {
 
 /** Bagian form pemutakhiran → kolom yang disimpan. Penyimpanan bersifat parsial per bagian. */
 var PROFIL_SECTIONS = {
-  kedudukan: ['kedudukan', 'bko_tempat', 'no_sk_bko', 'tubel_kategori', 'tubel_mulai', 'tubel_selesai', 'no_sk_tubel', 'tmt_purna'],
+  kedudukan: ['kedudukan', 'bko_tempat', 'no_sk_bko', 'tubel_kategori', 'tubel_mulai', 'tubel_selesai', 'no_sk_tubel', 'tmt_purna',
+    'tubel_jenjang', 'tubel_prodi', 'tubel_pt', 'tubel_negara', 'tubel_biaya'],
   jabatan: ['jabatan', 'kelas_jabatan', 'tmt_jabatan', 'no_sk_jabatan'],
   pendidikan: ['pendidikan', 'jurusan', 'tahun_lulus'],
   kp: ['golongan', 'tmt_gol', 'no_sk_kp'],
@@ -1010,7 +1014,7 @@ function konflikProfil_(pf, imp) {
 function writeProfil_(r, next, user) {
   var sh = layananSheet_(PROFIL_SHEET, PROFIL_FIELDS);
   if (sh.getLastColumn() < PROFIL_FIELDS.length) sh.getRange(1, 1, 1, PROFIL_FIELDS.length).setValues([PROFIL_FIELDS]).setFontWeight('bold');
-  sh.getRange('A:M').setNumberFormat('@'); sh.getRange('O:AF').setNumberFormat('@');
+  sh.getRange('A:M').setNumberFormat('@'); sh.getRange('O:AK').setNumberFormat('@');
   var old = getProfilMap_()[r.nip] || {};
   var row = PROFIL_FIELDS.map(function (f) { return f === 'nip' ? r.nip : f === 'diubah_oleh' ? user : f === 'waktu' ? new Date() : (next[f] == null ? '' : String(next[f])); });
   if (old._row) sh.getRange(old._row, 1, 1, row.length).setValues([row]); else sh.appendRow(row);
@@ -1076,6 +1080,7 @@ function apiSaveProfil(token, id, data) {
       c.kedudukan = str('kedudukan', 40);
       if (c.kedudukan && KED_LIST.indexOf(c.kedudukan) < 0) throw userErr_('Status kedudukan tidak valid.');
       c.bko_tempat = ''; c.no_sk_bko = ''; c.tubel_kategori = ''; c.tubel_mulai = ''; c.tubel_selesai = ''; c.no_sk_tubel = ''; c.tmt_purna = '';
+      c.tubel_jenjang = ''; c.tubel_prodi = ''; c.tubel_pt = ''; c.tubel_negara = ''; c.tubel_biaya = '';
       if (c.kedudukan === 'Purna Tugas') {
         c.tmt_purna = normDate_(str('tmt_purna', 30));
         if (!c.tmt_purna) throw userErr_('Isi TMT purna tugas (pensiun).');
@@ -1091,6 +1096,9 @@ function apiSaveProfil(token, id, data) {
         if (!c.tubel_mulai || !c.tubel_selesai) throw userErr_('Isi jangka waktu tugas belajar (tanggal mulai dan selesai).');
         if (parseIso_(c.tubel_selesai) <= parseIso_(c.tubel_mulai)) throw userErr_('Tanggal selesai tugas belajar harus setelah tanggal mulai.');
         c.no_sk_tubel = str('no_sk_tubel', 80);
+        c.tubel_jenjang = str('tubel_jenjang', 20); c.tubel_prodi = str('tubel_prodi', 120); c.tubel_pt = str('tubel_pt', 150);
+        c.tubel_negara = str('tubel_negara', 80); c.tubel_biaya = str('tubel_biaya', 120);
+        if (c.tubel_jenjang && TUBEL_JENJANG.indexOf(c.tubel_jenjang) < 0) throw userErr_('Jenjang tugas belajar tidak valid.');
       }
     }
     var lock = LockService.getScriptLock(); lock.waitLock(20000);

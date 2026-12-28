@@ -58,6 +58,10 @@ Tab **Peta Jabatan** membandingkan kebutuhan (K) menurut Kepmen Diktisaintek Nom
 
 - **Pemutakhiran peta jabatan**: ADMIN dan PENGELOLA dapat menambah/mengubah/menghapus pembaruan formasi, serta mengelola *landasan perubahan* per surat dasar (ubah nomor/tanggal/instansi/perihal untuk semua jabatan sekaligus, atau hapus satu landasan beserta perubahannya). Semua tercatat di log audit.
 
+## Tugas Belajar
+
+Tab **Tugas Belajar** (ADMIN & PENGELOLA) untuk pemantauan dan pemutakhiran pegawai tugas belajar dengan dua kategori — *meninggalkan tugas* dan *tidak meninggalkan tugas* — beserta jenjang, program studi, perguruan tinggi, dalam/luar negeri, sumber biaya, jangka waktu, dan SK. Ringkasan per kategori, pengingat masa tubel berakhir ≤ 3 bulan / sudah lewat, tombol *Aktif kembali* (riwayat tetap tercatat), ekspor Excel dan cetak PDF.
+
 ## Tim Kerja
 
 Tab **Tim Kerja** menampilkan penempatan pegawai pada tim kerja sesuai nota dinas Direktur. Datanya **hanya** tersimpan di spreadsheet basis data (lembar `TIM_KERJA`, `TIM_KERJA_META`, arsip di `TIM_KERJA_ARSIP`) — tidak di repositori ini — dan hanya tampil setelah login. ADMIN dan PENGELOLA dapat menambah/mengubah/menghapus anggota, mengubah dasar nota dinas, serta mengganti seluruh susunan lewat *Ekspor Excel → ubah → Impor susunan baru* (susunan lama otomatis diarsipkan). PIMPINAN dapat melihat tanpa NIP. Nama, jabatan, golongan, dan kelas anggota **selalu mengikuti data nominatif** (dicocokkan lewat NIP, atau lewat nama bila NIP di nota dinas berbeda); pegawai yang sudah purna tugas tidak dihitung, dan pegawai nominatif yang belum ditempatkan ditampilkan tersendiri. Tampilan *Bagan hierarki* (Direktur › tim › ketua › PJ/fungsi › anggota, unduh PNG/SVG, tanpa NIP). Tampilan *Grafik & rasio sebaran* memuat jumlah pegawai per tim (komposisi PNS/PPPK/alih daya dan porsi), rasio status per tim (100%), sebaran per sub-tim, serta tabel rasio (porsi, % PNS, rasio PNS : PPPK : alih daya, beban per sub-tim, tugas belajar).
