@@ -686,7 +686,7 @@ function unitKebutuhan_(updates) {
 
 /** Kunci pencocokan nama jabatan: abaikan huruf besar/kecil, tanda baca, "pada <unit>", dan SDM = Sumber Daya Manusia. */
 function jabKey_(s) {
-  return String(s || '').toLowerCase().replace(/\s+pada\s+.*$/, '')
+  return String(s || '').toLowerCase().replace(/\s+pada\s+.*$/, '').replace(/\bkasubdit\b/g, 'kepala subdirektorat').replace(/\bkasubbag\b/g, 'kepala subbagian').replace(/\bkabag\b/g, 'kepala bagian')
     .replace(/sumber\s+daya\s+manusia/g, 'sdm').replace(/anggaran pendapatan dan belanja negara/g, 'apbn')
     .replace(/[^a-z0-9]/g, '');
 }
@@ -1777,14 +1777,20 @@ function normPend_(v) {
   return UNKNOWN;
 }
 
+function strukLevel_(x) {
+  x = String(x || '').toUpperCase();
+  if (/\bJPT\b|PIMPINAN TINGGI|ESELON\s*(I|II|1|2)\b|^DIREKTUR|DIREKTUR JENDERAL|SEKRETARIS DIREKTORAT JENDERAL/.test(x)) return 'JPT';
+  if (/ADMINISTRATOR|ESELON\s*(III|3)\b|KEPALA BAGIAN|KEPALA SUBDIREKTORAT|KASUBDIT|KABAG\b/.test(x)) return 'Administrator';
+  if (/PENGAWAS|ESELON\s*(IV|4)\b|KEPALA SUBBAGIAN|KASUBBAG|KEPALA SEKSI|KASI\b/.test(x)) return 'Pengawas';
+  return '';
+}
+/** Nama jabatan struktural (Direktur, Kepala Subdirektorat/Kasubdit, Kepala Subbagian/Kasubbag, …). */
+function strukJabatan_(jabatan) { var t = String(jabatan || '').trim().toUpperCase(); return /^(DIREKTUR|KEPALA (BAGIAN|SUBDIREKTORAT|SUBBAGIAN|SEKSI)|KASUBDIT|KASUBBAG|KABAG|KASI)\b/.test(t) ? strukLevel_(t) : ''; }
 function classifyJabatan_(jenis, jabatan) {
   var J = String(jenis || '').toUpperCase(), T = String(jabatan || '').toUpperCase();
-  var level = function (x) {
-    if (/\bJPT\b|PIMPINAN TINGGI|ESELON\s*(I|II|1|2)\b|^DIREKTUR|DIREKTUR JENDERAL|SEKRETARIS DIREKTORAT JENDERAL/.test(x)) return 'JPT';
-    if (/ADMINISTRATOR|ESELON\s*(III|3)\b|KEPALA BAGIAN|KEPALA SUBDIREKTORAT|KASUBDIT|KABAG\b/.test(x)) return 'Administrator';
-    if (/PENGAWAS|ESELON\s*(IV|4)\b|KEPALA SUBBAGIAN|KASUBBAG|KEPALA SEKSI|KASI\b/.test(x)) return 'Pengawas';
-    return '';
-  };
+  var level = strukLevel_;
+  // Nama jabatan struktural selalu struktural, walaupun kolom jenis jabatan menulis "Pelaksana"
+  var sj = strukJabatan_(T); if (sj) return sj;
   var fung = /FUNGSIONAL|\bJF\b|\bJFT\b|AHLI (PERTAMA|MUDA|MADYA|UTAMA)|TERAMPIL|MAHIR|PENYELIA|PEMULA/;
   var pel = /FUNGSIONAL UMUM|\bJFU\b|PELAKSANA/;
   // Nama jabatan yang memuat jenjang JF (mis. "Pengembang Teknologi Pembelajaran, Ahli Pertama") selalu Fungsional,
@@ -1985,6 +1991,8 @@ function readRecords_(denganPurna) {
     ['jabatan', 'unit_kerja', 'satker', 'eselon1', 'unor_induk'].forEach(function (f) { o[f] = fixNarasi_(o[f]); });
     if (isAlihDaya_(o)) { o.status = 'Non-ASN'; o.jenis_jabatan = 'Alih Daya'; }
     // Koreksi data lama: jabatan berjenjang JF yang terlanjur tersimpan sebagai Pelaksana
+    var sjb = o.jenis_jabatan !== 'Alih Daya' ? strukJabatan_(o.jabatan) : '';
+    if (sjb && ['JPT', 'Administrator', 'Pengawas'].indexOf(o.jenis_jabatan) < 0) o.jenis_jabatan = sjb;
     if (o.jenis_jabatan !== 'Fungsional' && JF_JENJANG_RE.test(o.jabatan) &&
         ['JPT', 'Administrator', 'Pengawas', 'Alih Daya'].indexOf(o.jenis_jabatan) < 0) {
       o.jenis_jabatan = 'Fungsional';

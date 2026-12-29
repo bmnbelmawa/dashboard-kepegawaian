@@ -2416,7 +2416,11 @@
     return { F: F, lain: lain, lainT: lainT, kas: kas, totJ: totJ, totE: totE, nonRo: tu.items.some(function (it) { return it.kode_ro === 'NON-RO'; }) };
   }
   var BK_JF_RE = /\b(ahli (pertama|muda|madya|utama)|terampil|mahir|penyelia|pemula)\b/i;
-  function bkJabKey(v) { return String(v || '').toLowerCase().replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim(); }
+  function bkJabKey(v) {
+    return String(v || '').toLowerCase().replace(/\bkasubdit\b/g, 'kepala subdirektorat').replace(/\bkasubbag\b/g, 'kepala subbagian').replace(/\bkabag\b/g, 'kepala bagian')
+      .replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
+  }
+  var BK_STRUK_RE = /^(direktur|kepala (subdirektorat|subbagian|bagian|seksi)|kasubdit|kasubbag|kabag)\b/i;
   /** Per jabatan: formasi (K) & eksisting (B) peta jabatan dibandingkan alokasi ideal ABK.
    *  Alokasi ideal unit (PJ substansi / fungsi TU) dibagi ke jabatan sesuai porsi jabatan di unit itu (pegawai efektif). */
   function bkJabCompute(A) {
@@ -2431,7 +2435,11 @@
       rows.forEach(function (r) {
         var pr = null, jenis;
         if (r.status === 'Alih Daya') { jenis = 'Alih daya'; }
-        else { pr = byNama[normNamaC(r.nama)] || byKey[bkJabKey(r.jabatan)] || null; jenis = pr ? (pr.kelompok || pr.jenis) : (BK_JF_RE.test(r.jabatan) ? 'Fungsional' : 'Pelaksana'); }
+        else {
+          pr = byNama[normNamaC(r.nama)] || byKey[bkJabKey(r.jabatan)] || null;
+          if (pr && pr.kelompok !== 'Struktural' && (BK_STRUK_RE.test(r.jabatan || '') || /^(kepala|direktur)/i.test(r.peran || ''))) pr = byKey[bkJabKey(r.jabatan)] || null;
+          jenis = pr ? (pr.kelompok || pr.jenis) : BK_STRUK_RE.test(r.jabatan || '') || /^(kepala sub|direktur)/i.test(r.peran || '') ? 'Struktural' : (BK_JF_RE.test(r.jabatan) ? 'Fungsional' : 'Pelaksana');
+        }
         var key = jenis === 'Alih daya' ? 'alih daya|' + bkJabKey(r.jabatan) : pr ? bkJabKey(pr.nama) : bkJabKey(r.jabatan) || 'tanpa jabatan';
         var j = get(key, jenis === 'Alih daya' ? (r.jabatan || 'Tenaga alih daya') : pr ? pr.nama : (r.jabatan || 'Tanpa jabatan'), jenis, pr ? pr.kelas : (r.kelas || ''), pr);
         j.n++; j.units[unitNama] = (j.units[unitNama] || 0) + 1;
@@ -2442,6 +2450,9 @@
     if (A.tuF) { A.tuF.F.forEach(function (f) { addUnit(f.rows, f.jam ? f.alokasi : null, 'TU · ' + f.nama); }); addUnit(A.tuF.kas, A.tuF.kas.filter(bkEfektif).length, 'TU · Kepala Subbagian'); }
     var ket = {}; (S.bkTim ? S.bkTim.rows : []).forEach(function (r) { if (r.tim !== BK_TU && !r.sub) (ket[r.tim] = ket[r.tim] || []).push(r); });
     Object.keys(ket).forEach(function (t) { addUnit(ket[t], ket[t].filter(bkEfektif).length, t.replace(/^Tim Kerja /, '') + ' (ketua/koordinator)'); });
+    // Pimpinan (Direktur) tidak tercantum di tim kerja, tetapi termasuk jabatan struktural
+    var pim = (S.bkTim && S.bkTim.pimpinan || []).map(function (p) { return { nama: p.nama, jabatan: p.jabatan || 'Direktur', status: 'PNS', peran: 'Direktur', kedudukan: '' }; });
+    if (pim.length) addUnit(pim, pim.length, 'Pimpinan');
     var list = order.map(function (k) { return J[k]; });
     list.forEach(function (j) {
       j.selPeta = j.k == null ? null : (j.b == null ? j.ef : j.b) - j.k; j.selAbk = j.ef - j.alok;
@@ -2475,7 +2486,7 @@
     var cnt = function (q) { return J.list.filter(function (j) { return j.kuadran === q; }).length; };
     append(box, [h('div', { class: 'card-h' }, h('div', {}, h('h3', { style: 'margin:0', text: 'Perbandingan analisis beban kerja dengan peta jabatan' }),
         h('div', { class: 'hint', text: 'Peta jabatan: formasi (K) dan eksisting (B) ' + (J.basis === 'update' ? 'terupdate (Kepmen 181/M/KEP/2026 + persetujuan formasi)' : 'sesuai Kepmen 181/M/KEP/2026') + '. ABK: alokasi ideal pegawai per jabatan = alokasi ideal unit (PJ substansi / fungsi TU) × porsi jabatan di unit tersebut. Struktural dan jabatan tanpa beban terukur tidak dialokasikan ulang.' }))),
-      h('div', { class: 'kpis kpis-sm' }, [['Formasi peta (K)', fmt(kT)], ['Eksisting peta (B)', fmt(bT)], ['Selisih peta (B − K)', (bT - kT > 0 ? '+' : '') + fmt(bT - kT)], ['ASN efektif di tim kerja', fmt(efT)],
+      h('div', { class: 'kpis kpis-sm' }, [['Formasi peta (K)', fmt(kT)], ['Eksisting peta (B)', fmt(bT)], ['Selisih peta (B − K)', (bT - kT > 0 ? '+' : '') + fmt(bT - kT)], ['ASN efektif (tim kerja + pimpinan)', fmt(efT)],
         ['Prioritas pemenuhan', fmt(cnt('prioritas')) + ' jabatan'], ['Kandidat redistribusi', fmt(cnt('lebih')) + ' jabatan']].map(function (x) { return h('div', { class: 'kpi' }, h('div', { class: 'k-label', text: x[0] }), h('div', { class: 'k-val', text: x[1] })); })),
       h('div', { class: 'bk-legend-q' }, ['prioritas', 'beban', 'tunda', 'lebih', 'sesuai', 'kosong'].map(function (q) { return h('span', {}, h('span', { class: 'st sm ' + BK_KUADRAN[q][1], text: BK_KUADRAN[q][0] }), ' ' + BK_KUADRAN[q][2] + ' (' + cnt(q) + ')'); }))]);
     var t = h('table', { class: 'tbl bk-tbl' });
@@ -2500,11 +2511,11 @@
   }
   function renderBkJenis(A) {
     var box = clear($('bkJenisBody')), agg = bkJenisAgg(A), tot = agg.reduce(function (a, r) { return a + r.n; }, 0);
-    append(box, [h('div', { class: 'card-h' }, h('div', {}, h('h3', { style: 'margin:0', text: 'Analisis per jenis jabatan' }), h('div', { class: 'hint', text: 'Jenis jabatan mengikuti peta jabatan (Fungsional / Pelaksana / Struktural); tenaga alih daya ditampilkan terpisah. Alokasi ideal ABK dibagi ke jabatan sesuai porsinya di tiap unit.' }))),
+    append(box, [h('div', { class: 'card-h' }, h('div', {}, h('h3', { style: 'margin:0', text: 'Analisis per jenis jabatan' }), h('div', { class: 'hint', text: 'Jenis jabatan mengikuti peta jabatan (Struktural: Direktur, Kepala Subdirektorat, Kepala Subbagian; Fungsional; Pelaksana); tenaga alih daya ditampilkan terpisah. Direktur dihitung dari data pimpinan karena tidak tercantum di tim kerja. Alokasi ideal ABK dibagi ke jabatan sesuai porsinya di tiap unit.' }))),
       h('div', { class: 'kpis kpis-sm' }, agg.map(function (r) { return h('div', { class: 'kpi' }, h('div', { class: 'k-label', text: r.jenis }), h('div', { class: 'k-val', text: fmt(r.n) }), h('div', { class: 'k-sub', text: pctTxt(pct(r.n, tot)) + ' · ' + r.jab + ' jabatan' + (r.jenis !== 'Alih daya' ? ' · formasi ' + fmt(r.k) : '') })); }))]);
     // ringkasan
     var t1 = h('table', { class: 'tbl bk-tbl' });
-    append(t1, [h('thead', {}, h('tr', {}, ['Jenis jabatan', 'Pegawai di tim kerja', 'Efektif', 'Porsi', 'Formasi peta (K)', 'Eksisting peta (B)', 'Selisih peta', 'Alokasi ideal ABK', 'Selisih ABK'].map(function (c, i) { return h('th', { class: i ? 'num nw' : '', text: c }); }))),
+    append(t1, [h('thead', {}, h('tr', {}, ['Jenis jabatan', 'Pegawai', 'Efektif', 'Porsi', 'Formasi peta (K)', 'Eksisting peta (B)', 'Selisih peta', 'Alokasi ideal ABK', 'Selisih ABK'].map(function (c, i) { return h('th', { class: i ? 'num nw' : '', text: c }); }))),
       h('tbody', {}, agg.map(function (r) { var ad = r.jenis === 'Alih daya'; return h('tr', {}, h('td', {}, h('b', { text: r.jenis })), h('td', { class: 'num', text: fmt(r.n) }), h('td', { class: 'num', text: fmt(r.ef) }), h('td', { class: 'num', text: pctTxt(pct(r.n, tot)) }),
         h('td', { class: 'num', text: ad ? '—' : fmt(r.k) }), h('td', { class: 'num', text: ad ? '—' : fmt(r.b) }), h('td', { class: 'num', text: ad ? '—' : (r.b - r.k > 0 ? '+' : '') + fmt(r.b - r.k) }),
         h('td', { class: 'num', text: r.alok ? fmt(r.alok, 1) : '—' }), h('td', { class: 'num', text: r.alok ? (r.ef - r.alok > 0.05 ? '+' : '') + fmt(Math.abs(r.ef - r.alok) < 0.05 ? 0 : r.ef - r.alok, 1) : '—' })); }))]);
@@ -2569,7 +2580,7 @@
         q('lebih').length ? 'Melebihi formasi dengan beban di bawah alokasi (kandidat redistribusi): ' + q('lebih').map(function (j) { return j.nama; }).join('; ') + '.' : '',
         q('kosong').length ? 'Formasi belum terisi: ' + q('kosong').map(function (j) { return j.nama + ' (' + j.k + ')'; }).join('; ') + '.' : '']);
       var ag = bkJenisAgg(A), tot = ag.reduce(function (a, r) { return a + r.n; }, 0), g = function (n) { return ag.filter(function (r) { return r.jenis === n; })[0]; };
-      sub('Per jenis jabatan', ['Komposisi tim kerja: ' + ag.filter(function (r) { return r.n; }).map(function (r) { return r.jenis + ' ' + r.n + ' (' + pctTxt(pct(r.n, tot)) + ')'; }).join(', ') + '.',
+      sub('Per jenis jabatan', ['Komposisi pegawai (tim kerja dan pimpinan): ' + ag.filter(function (r) { return r.n; }).map(function (r) { return r.jenis + ' ' + r.n + ' (' + pctTxt(pct(r.n, tot)) + ')'; }).join(', ') + '.',
         'Jabatan fungsional: formasi ' + fmt(g('Fungsional').k) + ', eksisting ' + fmt(g('Fungsional').b) + '; jabatan pelaksana: formasi ' + fmt(g('Pelaksana').k) + ', eksisting ' + fmt(g('Pelaksana').b) + '.']);
     }
     var rek = [];
