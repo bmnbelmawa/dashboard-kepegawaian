@@ -2032,6 +2032,19 @@
     tu: { label: 'Layanan dukungan manajemen (rutin)', vol: 'bulan' },
     manual: { label: 'Rincian manual', vol: '' }
   };
+  /** Fungsi pada Subbagian Tata Usaha; tahapan TU dipetakan ke fungsi (eksplisit r[4] atau dari kata kunci). */
+  var BK_FUNGSI = [['perencanaan', 'Perencanaan', /perencanaan/i], ['keuangan', 'Keuangan', /keuangan/i], ['kepegawaian', 'Kepegawaian dan Tata Laksana', /kepegawaian|tata laksana/i],
+    ['bmnrt', 'Barang Milik Negara dan Rumah Tangga', /barang milik|rumah tangga|bmn/i], ['arsip', 'Kearsipan dan Persuratan', /arsip|persuratan/i]];
+  function bkFungsiTahap(r) {
+    if (r[4] && BK_FUNGSI.some(function (f) { return f[0] === r[4]; })) return r[4];
+    var n = String(r[0] || '').toLowerCase();
+    if (/arsip|surat|naskah|agenda|disposisi|tata persuratan|srikandi|pimpinan/.test(n)) return 'arsip';
+    if (/gaji|spm|kas|bendahara|laporan keuangan|lpj|perjalanan|pembayaran|pajak|rekonsiliasi|tunjangan kinerja/.test(n)) return 'keuangan';
+    if (/rumah tangga|kendaraan|pengemudi|kebersihan|pemeliharaan|bmn|penghapusan|ruang rapat|keamanan/.test(n)) return 'bmnrt';
+    if (/sop|proses bisnis|zona integritas|reformasi|pengawasan|akuntabilitas|pelayanan publik|budaya kerja|kepegawaian|presensi|skp|kinerja pegawai|kompetensi|organisasi/.test(n)) return 'kepegawaian';
+    if (/revisi|anggaran|monitoring|lakin|laporan kinerja|rka|renja|kak|rab|perencanaan|data/.test(n)) return 'perencanaan';
+    return '';
+  }
   function bkAkronim(t) { var m = String(t || '').match(/\([A-Z][^()]{1,30}\)/g); return m ? m.length : 0; }
   function bkDetectJenis(it, isTu) {
     var t = (it.ro + ' ' + it.program + ' ' + it.kegiatan).toLowerCase();
@@ -2088,8 +2101,8 @@
         ['Konsultasi publik / pemangku kepentingan', 80, Math.max(1, T.v || 1), 'rancangan'], ['Finalisasi & proses penetapan', big ? 160 : 80, Math.max(1, T.v || 1), 'rancangan']];
     } else if (j === 'tu') {
       var k = it.kode_ro || '';
-      if (/perkantoran/.test(t)) R = [['Pengelolaan gaji & tunjangan', 40, 12, 'bulan'], ['Pengadaan & SPM belanja operasional', 80, 12, 'bulan'], ['Pengelolaan kas & bendahara', 60, 12, 'bulan'], ['Operasional rumah tangga kantor', 80, 12, 'bulan']];
-      else if (/layanan umum/.test(t)) R = [['Pengalihan & penghapusan BMN', 200, 1, 'tahun'], ['Pengelolaan arsip aktif & inaktif', 60, 12, 'bulan'], ['Alih media arsip', 160, 1, 'tahun'], ['Penilaian & pemusnahan arsip', 120, 1, 'tahun']];
+      if (/perkantoran/.test(t)) R = [['Pengelolaan gaji & tunjangan', 40, 12, 'bulan', 'keuangan'], ['Pengadaan & SPM belanja operasional', 80, 12, 'bulan', 'keuangan'], ['Pengelolaan kas & bendahara', 60, 12, 'bulan', 'keuangan'], ['Operasional rumah tangga kantor', 80, 12, 'bulan', 'bmnrt']];
+      else if (/layanan umum/.test(t)) R = [['Pengalihan & penghapusan BMN', 200, 1, 'tahun', 'bmnrt'], ['Pengelolaan arsip aktif & inaktif', 60, 12, 'bulan', 'arsip'], ['Alih media arsip', 160, 1, 'tahun', 'arsip'], ['Penilaian & pemusnahan arsip', 120, 1, 'tahun', 'arsip']];
       else if (/organisasi|tata kelola/.test(t)) R = [['Penataan SOP & proses bisnis', 160, 1, 'tahun'], ['Zona Integritas & reformasi birokrasi', 400, 1, 'tahun'], ['Pengawasan & akuntabilitas', 120, 1, 'tahun'], ['Pelayanan publik & budaya kerja', 200, 1, 'tahun']];
       else if (/layanan bmn/.test(t)) R = [['Penatausahaan BMN', 30, 12, 'bulan']];
       else if (/pemantauan|evaluasi program|anggaran/.test(t)) R = [['Revisi program & anggaran', 40, 6, 'revisi'], ['Monitoring program, anggaran & kinerja', 40, 12, 'bulan'], ['Penyusunan laporan kinerja (LAKIN)', 120, 1, 'dokumen'], ['Penyusunan RKA/Renja', 200, 1, 'dokumen']];
@@ -2098,6 +2111,22 @@
     }
     var jam = Math.round(R.reduce(function (a, r) { return a + r[1] * r[2]; }, 0));
     return { jenis: j, tahap: R, jam: jam, catatan: note.join('; '), jml: j === 'ajang' ? (bkAkronim(it.kegiatan) || jml) : jml };
+  }
+  /** Tugas rutin Subbagian TU di luar RO (estimasi awal; volume perlu disesuaikan dengan data riil agenda surat, SAKTI, dsb.). */
+  function bkNonRoTU(nPeg) {
+    var hk = (S.bkA && S.bkA.jamKal) ? S.bkA.jamKal.hariKerja : 240;
+    return [
+      ['arsip', 'Persuratan, kearsipan & layanan pimpinan', [['Pencatatan, agenda & distribusi surat masuk', 0.25, 3000, 'surat'], ['Penyusunan, penomoran & pengiriman surat keluar', 0.5, 1500, 'surat'],
+        ['Pengelolaan agenda & disposisi pimpinan', 2, hk, 'hari kerja'], ['Pengelolaan tata naskah dinas (aplikasi persuratan)', 16, 12, 'bulan']]],
+      ['kepegawaian', 'Layanan kepegawaian & tata laksana', [['Layanan administrasi kepegawaian (KP, KGB, cuti, mutasi, SK)', 6, nPeg, 'pegawai'], ['Pengelolaan presensi & tunjangan kinerja', 24, 12, 'bulan'],
+        ['Pengelolaan kinerja pegawai (SKP)', 2, nPeg, 'pegawai'], ['Pengembangan kompetensi & data kepegawaian', 120, 1, 'tahun']]],
+      ['keuangan', 'Layanan administrasi keuangan rutin', [['Verifikasi & pembayaran perjalanan dinas', 1.5, 1200, 'SPPD'], ['Verifikasi & pembayaran kegiatan (SPP/SPM LS)', 2, 600, 'SPM'],
+        ['Rekonsiliasi & pelaporan bulanan', 24, 12, 'bulan'], ['Administrasi perpajakan', 16, 12, 'bulan']]],
+      ['bmnrt', 'Layanan rumah tangga & kendaraan dinas', [['Layanan pengemudi kendaraan dinas', 6, hk * 2, 'hari-kendaraan'], ['Layanan ruang rapat & konsumsi', 1, 400, 'kegiatan'],
+        ['Kebersihan & pemeliharaan ruang kantor', 6, hk * 2, 'hari-petugas'], ['Pemeliharaan sarana & prasarana', 16, 12, 'bulan']]],
+      ['perencanaan', 'Pendampingan perencanaan & data kinerja', [['Pendampingan penyusunan KAK/RAB unit', 4, 27, 'RO'], ['Pengelolaan data & dasbor kinerja', 20, 12, 'bulan'],
+        ['Rapat koordinasi perencanaan & evaluasi', 8, 24, 'rapat']]]
+    ];
   }
   function bkCompute() {
     var d = S.bk, m = d.meta, U = bkUnits(), unmapped = [];
@@ -2353,12 +2382,79 @@
       tb.appendChild(h('tr', { class: 'nom-row', onclick: function () { bkDetail(tu); } }, h('td', { class: 'bk-unit' }, h('b', { text: tu.nama }), h('div', { class: 'unit-split', text: 'Dukungan manajemen — dinilai terpisah' })),
         h('td', { class: 'num', text: tu.jam ? fmt(tu.jam) : '—' }), h('td', { class: 'num', text: tk == null ? '—' : fmt(tk, 1) }), h('td', { class: 'num', text: tu.ef }),
         h('td', { class: 'num', text: '—' }), h('td', { class: 'num', text: '—' }), h('td', { class: 'num', text: '—' }), h('td', { class: 'num', text: ts == null ? '—' : (ts > 0 ? '+' : '') + fmt(ts, 1) }),
-        h('td', { class: 'nw' }, h('span', { class: 'st muted', title: 'Persuratan, kepegawaian, protokol, layanan pimpinan, pengemudi, dan pramubakti belum dihitung', text: tk == null ? 'Belum ada estimasi' : 'Non-RO belum dihitung' }))));
+        h('td', { class: 'nw' }, h('span', { class: 'st muted', title: 'Persuratan, kepegawaian, protokol, layanan pimpinan, pengemudi, dan pramubakti belum dihitung', text: tk == null ? 'Belum ada estimasi' : !tu.items.some(function (it) { return it.kode_ro === 'NON-RO'; }) ? 'Non-RO belum dihitung' : ts < -0.5 ? '▲ Kurang ±' + fmt(-ts, 1) + ' (ABK)' : ts > 0.5 ? 'Rincian per fungsi di bawah' : 'Sesuai' }))));
     }
     t.appendChild(tb);
     t.appendChild(h('tfoot', {}, h('tr', {}, h('td', { colspan: 9, class: 'hint', text: '* Alokasi ideal = proporsi ideal × jumlah pegawai efektif PJ substansi saat ini (jumlah total tetap, hanya penyebaran yang berubah). Klik baris untuk rincian jam per kegiatan.' }))));
     renderBkAbkCharts(A, subs);
+    renderBkTu(A);
   }
+  function renderBkTu(A) {
+    var tu = A.tu, t = clear($('tblBkTuF')), w = clear($('bkTuWarn'));
+    show($('btnBkNonRo'), !!S.bk.canEdit && !!tu);
+    if (!tu) { $('bkTuNote').textContent = 'Subbagian Tata Usaha tidak ditemukan di Tim Kerja.'; return; }
+    var nonRo = tu.items.filter(function (it) { return it.kode_ro === 'NON-RO'; }).length;
+    var F = BK_FUNGSI.map(function (f) {
+      var rows = tu.rows.filter(function (r) { return f[2].test(r.sub || ''); });
+      return { key: f[0], nama: f[1], rows: rows, n: rows.length, ef: rows.filter(bkEfektif).length, jam: 0, tahap: [] };
+    }), fm = {}, lain = 0, lainT = [];
+    F.forEach(function (f) { fm[f.key] = f; });
+    tu.items.forEach(function (it) {
+      var r = null; try { r = JSON.parse(it.rincian_jam || 'null'); } catch (e) { r = null; }
+      if (!r) { if (bkNum(it.jam_kerja)) { lain += bkNum(it.jam_kerja); lainT.push(it.kode_ro + ' (tanpa rincian)'); } return; }
+      r.t.forEach(function (x) { var k = bkFungsiTahap(x), j = bkNum(x[1]) * bkNum(x[2]); if (fm[k]) { fm[k].jam += j; fm[k].tahap.push([it.kode_ro].concat(x)); } else { lain += j; lainT.push(x[0]); } });
+    });
+    var kas = tu.rows.filter(function (r) { return !r.sub; }), totJ = F.reduce(function (a, f) { return a + f.jam; }, 0), totE = F.reduce(function (a, f) { return a + f.ef; }, 0);
+    F.forEach(function (f) { f.keb = f.jam / A.jamEf; f.pIdeal = totJ ? f.jam / totJ : 0; f.pEks = totE ? f.ef / totE : 0; f.alokasi = f.pIdeal * totE; f.sel = f.ef - f.alokasi; f.selKeb = f.ef - f.keb; });
+    $('bkTuNote').textContent = 'Tahapan kegiatan TU dipetakan ke fungsi sesuai Tim Kerja. Kebutuhan = Σ jam ÷ ' + fmt(A.jamEf) + ' jam; alokasi ideal = proporsi ideal × ' + totE + ' pegawai efektif fungsi. Kepala Subbagian tidak dihitung dalam fungsi (koordinasi).';
+    show(w, !nonRo);
+    if (!nonRo) append(w, [h('b', { text: 'Tugas rutin di luar RO belum ditambahkan. ' }), 'Persuratan, layanan kepegawaian, verifikasi perjalanan dinas, kendaraan dinas, kebersihan, dan layanan pimpinan adalah beban utama TU tetapi tidak tercantum sebagai RO, sehingga kebutuhan TU tampak kecil. ' + (S.bk.canEdit ? 'Gunakan tombol "Tambahkan tugas rutin TU di luar RO".' : '')]);
+    var cols = ['Fungsi', 'Σ jam/tahun', 'Kebutuhan ABK', 'Pegawai efektif', 'Selisih ABK', 'Proporsi ideal', 'Proporsi eksisting', 'Alokasi ideal', 'Selisih alokasi', 'Keterangan'];
+    append(t, h('thead', {}, h('tr', {}, cols.map(function (c, i) { return h('th', { class: (i && i < 9 ? 'num ' : '') + (i ? 'nw' : ''), text: c }); }))));
+    var tb = h('tbody'), sg = function (v) { return (v > 0 ? '+' : '') + fmt(v, 1); };
+    F.forEach(function (f) {
+      var ket = !f.jam ? 'Belum ada jam kerja' : f.selKeb < -0.5 ? '▲ Kurang ±' + fmt(-f.selKeb, 1) + ' (ABK)' : f.sel < -0.5 ? '▲ Tambah ±' + fmt(-f.sel, 1) : f.sel > 0.5 ? '▼ Alihkan ±' + fmt(f.sel, 1) : 'Proporsional';
+      tb.appendChild(h('tr', { class: 'nom-row', title: f.tahap.map(function (x) { return x[0] + ' · ' + x[1] + ': ' + x[2] + ' jam × ' + x[3] + ' ' + x[4]; }).join('\n'), onclick: function () { bkTuDetail(f, A); } },
+        h('td', { class: 'bk-unit' }, h('b', { text: f.nama }), h('div', { class: 'unit-split', text: f.n + ' anggota' + (f.ef !== f.n ? ' (' + f.ef + ' efektif)' : '') + ' · ' + f.tahap.length + ' tahapan' })),
+        h('td', { class: 'num', text: f.jam ? fmt(f.jam) : '—' }), h('td', { class: 'num', text: f.jam ? fmt(f.keb, 1) : '—' }), h('td', { class: 'num', text: f.ef }), h('td', { class: 'num', text: f.jam ? sg(f.selKeb) : '—' }),
+        h('td', { class: 'num', text: f.jam ? pctTxt(f.pIdeal * 100) : '—' }), h('td', { class: 'num', text: pctTxt(f.pEks * 100) }), h('td', { class: 'num', text: f.jam ? fmt(f.alokasi, 1) : '—' }), h('td', { class: 'num', text: f.jam ? sg(f.sel) : '—' }),
+        h('td', { class: 'nw' }, h('span', { class: 'st ' + (!f.jam ? 'muted' : f.selKeb < -0.5 || f.sel < -0.5 ? 'kurang' : f.sel > 0.5 ? 'lebih' : 'pas'), text: ket }))));
+    });
+    if (lain) tb.appendChild(h('tr', {}, h('td', {}, h('b', { text: 'Belum terpetakan ke fungsi' }), h('div', { class: 'unit-split', text: lainT.slice(0, 4).join('; ') })), h('td', { class: 'num', text: fmt(lain) }), h('td', { class: 'num', text: fmt(lain / A.jamEf, 1) }), h('td', { colspan: 7, class: 'hint', text: 'Atur kolom fungsi pada rincian tahapan (Daftar program & kegiatan › Ubah).' })));
+    tb.appendChild(h('tr', {}, h('td', {}, h('b', { text: 'Kepala Subbagian' }), h('div', { class: 'unit-split', text: 'koordinasi & pembinaan — tidak dihitung dalam fungsi' })), h('td', { class: 'num', text: '—' }), h('td', { class: 'num', text: '—' }), h('td', { class: 'num', text: kas.filter(bkEfektif).length }), h('td', { colspan: 6 })));
+    tb.appendChild(h('tr', { class: 'tr-total' }, h('td', {}, h('b', { text: 'Total Subbagian Tata Usaha' })), h('td', { class: 'num', text: fmt(totJ + lain) }), h('td', { class: 'num', text: fmt((totJ + lain) / A.jamEf, 1) }),
+      h('td', { class: 'num', text: tu.ef }), h('td', { class: 'num', text: sg(tu.ef - (totJ + lain) / A.jamEf) }), h('td', { class: 'num', text: '100%' }), h('td', { class: 'num', text: '100%' }), h('td', { class: 'num', text: totE }), h('td'), h('td')));
+    t.appendChild(tb);
+  }
+  function bkTuDetail(f, A) {
+    openModal([h('h3', { text: 'Fungsi ' + f.nama }), h('p', { class: 'hint', text: f.n + ' anggota · ' + fmt(f.jam) + ' jam/tahun · kebutuhan ' + fmt(f.keb, 1) + ' pegawai' }),
+      f.tahap.length ? h('table', { class: 'tbl' }, h('thead', {}, h('tr', {}, ['Kode', 'Tahapan', 'Norma (jam)', 'Volume', 'Jam/tahun'].map(function (c) { return h('th', { text: c }); }))),
+        h('tbody', {}, f.tahap.map(function (x) { return h('tr', {}, h('td', { class: 'nw', text: x[0] }), h('td', { text: x[1] }), h('td', { class: 'num', text: fmt(x[2], 2) }), h('td', { class: 'num nw', text: fmt(x[3]) + ' ' + x[4] }), h('td', { class: 'num', text: fmt(x[2] * x[3]) })); }))) : h('p', { class: 'muted', text: 'Belum ada tahapan.' }),
+      h('h4', { text: 'Anggota' }), h('ul', {}, f.rows.map(function (r) { return h('li', { text: r.nama + ' — ' + r.jabatan + (bkEfektif(r) ? '' : ' (tidak dihitung: ' + r.kedudukan + ')') }); })),
+      h('div', { class: 'row end' }, h('button', { class: 'btn primary', text: 'Tutup', onclick: closeModal }))]);
+    $('modalCard').classList.add('wide');
+  }
+  $('btnBkNonRo').addEventListener('click', function () {
+    var tu = S.bkA.tu; if (!tu) return;
+    var ada = tu.items.filter(function (it) { return it.kode_ro === 'NON-RO'; }).map(function (it) { return it.program; });
+    var nPeg = S.bkTim.rows.length, list = bkNonRoTU(nPeg).filter(function (x) { return ada.indexOf('Tugas rutin TU: ' + x[1]) < 0; });
+    var fl = function (k) { return (BK_FUNGSI.filter(function (f) { return f[0] === k; })[0] || [])[1]; };
+    if (!list.length) return toast('Tugas rutin TU di luar RO sudah ditambahkan. Ubah melalui Daftar program & kegiatan.');
+    var err = h('div', { class: 'msg err hidden' });
+    openModal([h('h3', { text: 'Tambahkan tugas rutin TU di luar RO' }),
+      h('p', { class: 'hint', text: 'Estimasi awal dengan volume perkiraan (' + nPeg + ' pegawai pada Tim Kerja; jumlah surat, SPPD, SPM, kendaraan, dan petugas kebersihan diasumsikan). Sesuaikan volume dengan data riil — misalnya buku agenda surat, SAKTI, dan sistem peminjaman — melalui Daftar program & kegiatan › Ubah.' }),
+      h('div', { class: 'tbl-wrap', style: 'max-height:50vh' }, h('table', { class: 'tbl' }, h('thead', {}, h('tr', {}, ['Fungsi', 'Tahapan', 'Norma (jam)', 'Volume', 'Jam/tahun'].map(function (c) { return h('th', { text: c }); }))),
+        h('tbody', {}, [].concat.apply([], list.map(function (x) { return x[2].map(function (r, i) { return h('tr', {}, h('td', { text: i ? '' : fl(x[0]) }), h('td', { text: r[0] }), h('td', { class: 'num', text: fmt(r[1], 2) }), h('td', { class: 'num nw', text: fmt(r[2]) + ' ' + r[3] }), h('td', { class: 'num', text: fmt(r[1] * r[2]) })); }); }))))),
+      h('p', {}, h('b', { text: 'Total: ' + fmt(list.reduce(function (a, x) { return a + x[2].reduce(function (b, r) { return b + r[1] * r[2]; }, 0); }, 0)) + ' jam/tahun' })), err,
+      h('div', { class: 'row end' }, h('button', { class: 'btn ghost', text: 'Batal', onclick: closeModal }), h('button', { class: 'btn primary', text: 'Tambahkan ' + list.length + ' kegiatan', onclick: function () {
+        loading(true);
+        list.reduce(function (p, x) {
+          return p.then(function () { return withToken('apiSaveBebanItem', { kode_ro: 'NON-RO', ro: 'Tugas rutin di luar rincian output', program: 'Tugas rutin TU: ' + x[1], kegiatan: 'Estimasi awal tugas rutin Fungsi ' + fl(x[0]) + ' (di luar RO).',
+            pagu: '0', unit_tim: tu.tim, unit_sub: '', bobot: '2', jml_kegiatan: '1', rincian_jam: JSON.stringify({ j: 'tu', t: x[2].map(function (r) { return r.concat([x[0]]); }), c: 'estimasi awal tugas rutin non-RO' }) }); });
+        }, Promise.resolve()).then(function () { closeModal(); toast(list.length + ' tugas rutin TU ditambahkan.'); loadBeban(); }).catch(function (e) { msg(err, e.message, 'err'); }).finally(function () { loading(false); });
+      } }))]);
+    $('modalCard').classList.add('wide', 'xwide');
+  });
   function renderBkAbkCharts(A, subs) {
     BK_CHARTS.forEach(function (c) { try { c.destroy(); } catch (e) {} }); BK_CHARTS = [];
     var us = subs.filter(function (u) { return u.jam > 0; }).sort(function (a, b) { return b.jam - a.jam; });
@@ -2441,20 +2537,23 @@
     setTimeout(function () { drawR(); }, 0);
     if (!it) f.jml_kegiatan.value = '1';
     var unit = h('select', {}); bkUnitOptions(unit, x._unit || '', false);
+    unit.addEventListener('change', function () { drawR(); });
     var rinc = null; try { rinc = x.rincian_jam ? JSON.parse(x.rincian_jam) : null; } catch (e) { rinc = null; }
     var rows = rinc ? rinc.t.map(function (r) { return r.slice(); }) : [], jenisSel = h('select', {}, Object.keys(BK_JENIS).map(function (k) { return h('option', { value: k, text: BK_JENIS[k].label }); }));
     jenisSel.value = rinc ? rinc.j : 'manual';
     var rTbl = h('table', { class: 'tbl rinc-tbl' }), rTot = h('b');
     var drawR = function () {
       clear(rTbl);
-      rTbl.appendChild(h('thead', {}, h('tr', {}, ['Tahapan', 'Norma (jam)', 'Volume', 'Satuan', 'Jam', ''].map(function (c) { return h('th', { text: c }); }))));
+      var isTu = /Tata Usaha/.test(unit.value);
+      rTbl.appendChild(h('thead', {}, h('tr', {}, ['Tahapan', 'Norma (jam)', 'Volume', 'Satuan'].concat(isTu ? ['Fungsi TU'] : []).concat(['Jam', '']).map(function (c) { return h('th', { text: c }); }))));
       var tb = h('tbody');
       rows.forEach(function (r, i) {
         var cell = function (k, o) { var el = h('input', Object.assign({ value: r[k] }, o)); el.addEventListener('input', function () { r[k] = k === 0 || k === 3 ? el.value : el.value; upd(); }); return el; };
         var sub = h('td', { class: 'num', text: fmt(bkNum(r[1]) * bkNum(r[2])) });
         r._sub = sub;
         tb.appendChild(h('tr', {}, h('td', {}, cell(0, { maxlength: 160 })), h('td', { style: 'width:90px' }, cell(1, { type: 'number', step: '0.05', min: 0 })), h('td', { style: 'width:90px' }, cell(2, { type: 'number', step: '1', min: 0 })),
-          h('td', { style: 'width:110px' }, cell(3, { maxlength: 30 })), sub, h('td', {}, h('button', { type: 'button', class: 'btn ghost sm', text: '×', title: 'Hapus tahapan', onclick: function () { rows.splice(i, 1); drawR(); } }))));
+          h('td', { style: 'width:110px' }, cell(3, { maxlength: 30 })),
+          isTu ? h('td', { style: 'width:150px' }, (function () { var sl = h('select', {}, [h('option', { value: '', text: 'otomatis' })].concat(BK_FUNGSI.map(function (f) { return h('option', { value: f[0], text: f[1] }); }))); sl.value = r[4] || ''; sl.addEventListener('change', function () { r[4] = sl.value; }); return sl; })()) : null, sub, h('td', {}, h('button', { type: 'button', class: 'btn ghost sm', text: '×', title: 'Hapus tahapan', onclick: function () { rows.splice(i, 1); drawR(); } }))));
       });
       rTbl.appendChild(tb); upd();
     };
@@ -2483,7 +2582,7 @@
       h('div', { class: 'row end' }, h('button', { class: 'btn ghost', text: 'Batal', onclick: closeModal }), h('button', { class: 'btn primary', text: 'Simpan', onclick: function () {
         var d = { id: x.id || '', tim_file: x.tim_file || '', pj_file: x.pj_file || '', bobot: bob.value };
         Object.keys(f).forEach(function (k) { d[k] = f[k].value; });
-        d.rincian_jam = rows.length ? JSON.stringify({ j: jenisSel.value, t: rows.map(function (r) { return [String(r[0]), bkNum(r[1]), bkNum(r[2]), String(r[3] || '')]; }), c: rinc && rinc.c || '' }) : '';
+        d.rincian_jam = rows.length ? JSON.stringify({ j: jenisSel.value, t: rows.map(function (r) { var o = [String(r[0]), bkNum(r[1]), bkNum(r[2]), String(r[3] || '')]; if (r[4]) o.push(r[4]); return o; }), c: rinc && rinc.c || '' }) : '';
         var uk = unit.value.split('|'); d.unit_tim = unit.value ? uk[0] : ''; d.unit_sub = unit.value ? uk.slice(1).join('|') : '';
         loading(true);
         withToken('apiSaveBebanItem', d).then(function () { closeModal(); toast('Kegiatan tersimpan.'); loadBeban(); }).catch(function (e) { msg(err, e.message, 'err'); }).finally(function () { loading(false); });

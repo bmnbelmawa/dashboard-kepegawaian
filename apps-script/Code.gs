@@ -2198,7 +2198,8 @@ function cleanRincianJam_(v) {
     if (!nama) throw userErr_('Nama tahapan wajib diisi.');
     if (!isFinite(norma) || norma < 0 || norma > 10000 || !isFinite(vol) || vol < 0 || vol > 1e6) throw userErr_('Norma waktu/volume tahapan "' + nama.slice(0, 40) + '" tidak valid.');
     norma = Math.round(norma * 100) / 100; vol = Math.round(vol * 100) / 100; jam += norma * vol;
-    return [nama, norma, vol, sat];
+    var fg = String(r[4] == null ? '' : r[4]).replace(/[^a-z]/g, '').slice(0, 12);
+    return fg ? [nama, norma, vol, sat, fg] : [nama, norma, vol, sat];
   }).filter(function (r) { return r[0]; });
   if (!t.length) return null;
   var json = JSON.stringify({ j: jenis, t: t, c: String(o.c || '').slice(0, 300) });
