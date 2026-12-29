@@ -185,6 +185,7 @@
     if (name === 'peta') loadPeta();
     if (name === 'layanan') loadLayanan();
     if (name === 'tim') loadTim();
+    if (name === 'beban') loadBeban();
     if (name === 'tubel') loadTubel();
     if (name === 'nominatif') loadNominatif();
     if (name === 'import') loadImports();
@@ -1945,6 +1946,420 @@
           h('tbody', {}, sub.map(function (r, i) { return h('tr', {}, [h('td', { text: String(i + 1) })].concat(TUBEL_COLS.filter(function (c) { return c[1] !== 'tubel_kategori'; }).map(function (c) { return h('td', { class: /mulai|selesai|nip/.test(c[1]) ? 'nw' : '', text: r[c[1]] || '' }); }))); }))));
       });
       wrap.appendChild(h('div', { class: 'rp-foot', text: 'RAHASIA — dokumen kepegawaian internal. Dicetak oleh ' + by + ', ' + at + '.' }));
+      area.appendChild(wrap);
+      document.body.classList.add('printing');
+      var done = function () { document.body.classList.remove('printing'); clear($('printArea')); window.removeEventListener('afterprint', done); };
+      window.addEventListener('afterprint', done); setTimeout(function () { window.print(); }, 150);
+    }).catch(function (e) { toast(e.message); }).finally(function () { loading(false); });
+  });
+
+  /* ===================== ANALISIS BEBAN KERJA ===================== */
+  var BK_TU = 'Subbagian Tata Usaha';
+  var BK_CHARTS = [];
+  S.bkView = 'ringkas';
+  function loadBeban() {
+    loading(true);
+    Promise.all([withToken('apiGetTimKerja'), withToken('apiGetBebanKerja')]).then(function (res) {
+      var t = res[0]; t.rows = t.rows.filter(function (r) { return !r.purna; });
+      S.bkTim = t; S.bk = res[1]; renderBeban();
+    }).catch(function (e) { toast(e.message); }).finally(function () { loading(false); });
+  }
+  function bkNorm(v) {
+    return String(v || '').toLowerCase().replace(/\brpl\b/g, 'rekognisi pembelajaran lampau').replace(/&/g, ' dan ')
+      .replace(/[^a-z\s]/g, ' ').replace(/\b(pj|penanggung|jawab|fungsi|tim|kerja|subbagian|dan|di|serta|the|mahasiswa)\b/g, ' ').replace(/\s+/g, ' ').trim();
+  }
+  /** Daftar unit analisis dari Tim Kerja: tiap PJ pada tim substansi + Subbagian Tata Usaha (satu unit). */
+  function bkUnits() {
+    var rows = S.bkTim.rows, units = [], um = {};
+    var add = function (tim, sub) {
+      var k = tim + '|' + sub; if (um[k]) return um[k];
+      var u = um[k] = { key: k, tim: tim, sub: sub, tu: tim === BK_TU, nama: sub ? sub.replace(/^PJ /, '') : tim, rows: [], items: [] }; units.push(u); return u;
+    };
+    rows.forEach(function (r) {
+      if (r.tim === BK_TU) add(BK_TU, '').rows.push(r);
+      else if (r.sub) add(r.tim, r.sub).rows.push(r);
+    });
+    return { list: units, map: um };
+  }
+  function bkMatch(units, pj, tim) {
+    var t = bkNorm(pj); if (!t) return null;
+    if (/tata usaha/i.test(pj) || /tata usaha/i.test(tim || '')) return units.filter(function (u) { return u.tu; })[0] || null;
+    var a = t.split(' '), best = null, bs = 0;
+    units.forEach(function (u) {
+      if (u.tu) return;
+      var b = bkNorm(u.sub).split(' '), inter = a.filter(function (w) { return b.indexOf(w) >= 0; }).length;
+      var sc = inter / (new Set(a.concat(b))).size;
+      if (sc > bs) { bs = sc; best = u; }
+    });
+    return bs >= 0.45 ? best : null;
+  }
+  function bkEfektif(r) { return !/^Tugas Belajar \(meninggalkan/i.test(r.kedudukan || '') && !/^BKO/i.test(r.kedudukan || ''); }
+  function bkNum(v) { var x = Number(v); return isFinite(x) ? x : 0; }
+  function bkRp(v) { return 'Rp' + fmt(Math.round(v)); }
+  function bkJuta(v) { return fmt(v / 1e6, 1); }
+  function bkMiliar(v) { return fmt(v / 1e9, 2) + ' M'; }
+  function bkCompute() {
+    var d = S.bk, m = d.meta, U = bkUnits(), unmapped = [];
+    d.items.forEach(function (it) {
+      var u = U.map[it.unit_tim + '|' + it.unit_sub] || (it.unit_tim === BK_TU ? U.map[BK_TU + '|'] : null);
+      if (!u && it.unit_tim && it.unit_sub === '' ) u = null;
+      if (!u) { var g = bkMatch(U.list, it.pj_file, it.tim_file); if (g) u = g; }
+      it._unit = u ? u.key : '';
+      if (u) u.items.push(it); else unmapped.push(it);
+    });
+    var wp = bkNum(m.w_pagu), wk = bkNum(m.w_keg), jamEf = bkNum(m.jam_efektif) || 1250, hi = bkNum(m.batas_tinggi) || 1.2, lo = bkNum(m.batas_rendah) || 0.8;
+    U.list.forEach(function (u) {
+      u.n = u.rows.length; u.ef = u.rows.filter(bkEfektif).length;
+      u.pjNama = (u.rows.filter(function (r) { return r.peran === 'Penanggung Jawab' || r.peran === 'Kepala Subbagian'; })[0] || {}).nama || '';
+      u.pns = u.rows.filter(function (r) { return r.status === 'PNS'; }).length; u.pppk = u.rows.filter(function (r) { return r.status === 'PPPK'; }).length; u.ad = u.n - u.pns - u.pppk;
+      u.nRO = u.items.length; u.nKeg = u.items.reduce(function (a, it) { return a + (bkNum(it.jml_kegiatan) || 1); }, 0);
+      u.skor = u.items.reduce(function (a, it) { return a + (bkNum(it.bobot) || 2) * (bkNum(it.jml_kegiatan) || 1); }, 0);
+      u.pagu = u.items.reduce(function (a, it) { return a + bkNum(it.pagu); }, 0);
+      u.jam = u.items.reduce(function (a, it) { return a + bkNum(it.jam_kerja); }, 0);
+      u.jamItems = u.items.filter(function (it) { return bkNum(it.jam_kerja) > 0; }).length;
+      u.paguPP = u.ef ? u.pagu / u.ef : 0; u.skorPP = u.ef ? u.skor / u.ef : 0;
+      u.kebutuhan = u.jam ? u.jam / jamEf : null;
+    });
+    var subs = U.list.filter(function (u) { return !u.tu; }), basis = subs.filter(function (u) { return u.ef > 0; });
+    var avgP = basis.length ? basis.reduce(function (a, u) { return a + u.paguPP; }, 0) / basis.length : 0;
+    var avgS = basis.length ? basis.reduce(function (a, u) { return a + u.skorPP; }, 0) / basis.length : 0;
+    subs.forEach(function (u) {
+      if (!u.ef) { u.indeks = null; u.status = 'Tanpa pegawai efektif'; return; }
+      if (!u.nRO) { u.indeks = 0; u.status = 'Belum ada kegiatan'; return; }
+      u.iP = avgP ? u.paguPP / avgP : 0; u.iS = avgS ? u.skorPP / avgS : 0;
+      u.indeks = (wp * u.iP + wk * u.iS) / ((wp + wk) || 1);
+      u.status = u.indeks >= hi ? 'Tinggi' : u.indeks <= lo ? 'Rendah' : 'Seimbang';
+    });
+    return { units: U.list, subs: subs, tu: U.list.filter(function (u) { return u.tu; })[0] || null, unmapped: unmapped, avgP: avgP, avgS: avgS, hi: hi, lo: lo, wp: wp, wk: wk, jamEf: jamEf };
+  }
+  function bkStatusChip(u) {
+    var cls = u.status === 'Tinggi' ? 'kurang' : u.status === 'Seimbang' ? 'pas' : u.status === 'Rendah' ? 'lebih' : 'muted';
+    return h('span', { class: 'st ' + cls, text: (u.status === 'Tinggi' ? '▲ ' : u.status === 'Rendah' ? '▼ ' : '') + u.status });
+  }
+  function renderBeban() {
+    var d = S.bk, m = d.meta, A = S.bkA = bkCompute();
+    $('bkDasar').textContent = (m.dasar ? 'Dasar: ' + m.dasar : 'Belum ada sebaran program — impor file sebaran program dan pengampu substansi.') + (m.tahun ? ' · Tahun anggaran ' + m.tahun : '') +
+      ' · Anggota PJ mengikuti Tim Kerja (tersinkron dengan Daftar Nominatif).';
+    ['btnBkSet', 'btnBkImport', 'btnBkAdd'].forEach(function (id) { show($(id), !!d.canEdit); });
+    var mp = clear($('bkMap')); show(mp, A.unmapped.length > 0);
+    if (A.unmapped.length) append(mp, [h('span', { text: '⚠ ' + A.unmapped.length + ' kegiatan belum terpetakan ke penanggung jawab di Tim Kerja: ' + A.unmapped.map(function (i) { return i.kode_ro + ' (' + (i.pj_file || '—') + ')'; }).join(', ') + '. ' }),
+      d.canEdit ? h('button', { type: 'button', class: 'btn warn sm', text: 'Petakan', onclick: function () { bkForm(A.unmapped[0]); } }) : null]);
+    var totPagu = d.items.reduce(function (a, it) { return a + bkNum(it.pagu); }, 0), subPagu = A.subs.reduce(function (a, u) { return a + u.pagu; }, 0);
+    var kp = clear($('bkKpis')), tile = function (l, v, sub, cls) { return h('div', { class: 'kpi' }, h('div', { class: 'k-label', text: l }), h('div', { class: 'k-val', text: v }), h('div', { class: 'k-sub ' + (cls || ''), text: sub || '' })); };
+    var nT = A.subs.filter(function (u) { return u.status === 'Tinggi'; }).length, nR = A.subs.filter(function (u) { return u.status === 'Rendah'; }).length;
+    append(kp, [tile('Total pagu', bkMiliar(totPagu), 'substansi ' + bkMiliar(subPagu) + ' · TU ' + bkMiliar(totPagu - subPagu)),
+      tile('Rincian output / kegiatan', fmt(d.items.length) + ' / ' + fmt(A.units.reduce(function (a, u) { return a + u.nKeg; }, 0)), 'baris RO · jumlah kegiatan'),
+      tile('PJ substansi', fmt(A.subs.length), fmt(A.subs.reduce(function (a, u) { return a + u.ef; }, 0)) + ' pegawai efektif'),
+      tile('Beban tinggi', fmt(nT), 'indeks ≥ ' + fmt(A.hi, 2), nT ? 'status-warn' : ''), tile('Beban rendah', fmt(nR), 'indeks ≤ ' + fmt(A.lo, 2))]);
+    document.querySelectorAll('#bkSeg button').forEach(function (b) { b.classList.toggle('active', b.getAttribute('data-v') === S.bkView); });
+    ['ringkas', 'grafik', 'kegiatan', 'abk', 'metode'].forEach(function (v) { show($('bk' + v.charAt(0).toUpperCase() + v.slice(1)), S.bkView === v); });
+    if (S.bkView === 'ringkas') renderBkRingkas(A);
+    if (S.bkView === 'grafik') renderBkCharts(A);
+    if (S.bkView === 'kegiatan') renderBkKegiatan(A);
+    if (S.bkView === 'abk') renderBkAbk(A);
+    if (S.bkView === 'metode') renderBkMetode(A);
+  }
+  document.querySelectorAll('#bkSeg button').forEach(function (b) { b.addEventListener('click', function () { S.bkView = b.getAttribute('data-v'); renderBeban(); }); });
+  function renderBkRingkas(A) {
+    $('bkRingkasNote').textContent = 'Indeks 1,00 = rata-rata PJ substansi. Bobot: anggaran ' + A.wp + '% · kegiatan ' + A.wk + '%. Pegawai efektif = anggota tanpa tugas belajar meninggalkan tugas dan BKO. Klik baris untuk rincian.';
+    var cols = ['Tim', 'Penanggung jawab substansi', 'Anggota (efektif)', 'RO / kegiatan', 'Pagu', 'Porsi', 'Pagu / pegawai (juta)', 'Skor / pegawai', 'Indeks', 'Status'];
+    var subPagu = A.subs.reduce(function (a, u) { return a + u.pagu; }, 0);
+    var t = clear($('tblBk'));
+    append(t, h('thead', {}, h('tr', {}, cols.map(function (c, i) { return h('th', { class: i >= 2 && i <= 8 ? 'num' : '', text: c }); }))));
+    var tb = h('tbody'), lastTim = '';
+    A.subs.slice().sort(function (a, b) { return a.tim.localeCompare(b.tim) || ((b.indeks || 0) - (a.indeks || 0)); }).forEach(function (u) {
+      tb.appendChild(h('tr', { class: 'nom-row', onclick: function () { bkDetail(u); } },
+        h('td', { class: 'muted', text: u.tim === lastTim ? '' : u.tim.replace(/^Tim Kerja /, '') }),
+        h('td', {}, h('b', { text: u.nama }), h('div', { class: 'unit-split', text: u.pjNama ? 'PJ: ' + u.pjNama : 'PJ belum ditetapkan' })),
+        h('td', { class: 'num', text: u.n + (u.ef !== u.n ? ' (' + u.ef + ')' : '') }), h('td', { class: 'num nw', text: u.nRO + ' / ' + u.nKeg }),
+        h('td', { class: 'num nw', text: bkMiliar(u.pagu) }), h('td', { class: 'num', text: pctTxt(pct(u.pagu, subPagu)) }),
+        h('td', { class: 'num', text: bkJuta(u.paguPP) }), h('td', { class: 'num', title: 'Skor ' + fmt(u.skor) + ' ÷ ' + u.ef + ' pegawai', text: fmt(u.skorPP, 1) }),
+        h('td', { class: 'num' }, u.indeks == null ? '—' : h('div', { class: 'bk-bar' }, h('span', { style: 'width:' + Math.round(Math.min(48, (u.indeks || 0) / 2.5 * 48)) + 'px', class: 'bk-' + (u.status === 'Tinggi' ? 't' : u.status === 'Rendah' ? 'r' : 's') }), h('b', { text: fmt(u.indeks, 2) }))),
+        h('td', {}, bkStatusChip(u))));
+      lastTim = u.tim;
+    });
+    t.appendChild(tb);
+    // TU
+    var tu = A.tu, t2 = clear($('tblBkTu'));
+    append(t2, h('thead', {}, h('tr', {}, ['Unit', 'Anggota (efektif)', 'RO', 'Kegiatan', 'Skor', 'Pagu', 'Skor / pegawai', 'Rincian output'].map(function (c, i) { return h('th', { class: i && i < 7 ? 'num' : '', text: c }); }))));
+    if (tu) t2.appendChild(h('tbody', {}, h('tr', { class: 'nom-row', onclick: function () { bkDetail(tu); } }, h('td', {}, h('b', { text: tu.nama }), h('div', { class: 'unit-split', text: tu.pjNama ? 'Kasubbag: ' + tu.pjNama : '' })),
+      h('td', { class: 'num', text: tu.n + (tu.ef !== tu.n ? ' (' + tu.ef + ')' : '') }), h('td', { class: 'num', text: tu.nRO }), h('td', { class: 'num', text: tu.nKeg }), h('td', { class: 'num', text: fmt(tu.skor) }),
+      h('td', { class: 'num nw', text: bkMiliar(tu.pagu) }), h('td', { class: 'num', text: fmt(tu.skorPP, 1) }), h('td', { class: 'wraptxt', text: tu.items.map(function (i) { return i.kode_ro + ' ' + i.ro; }).join('; ') }))));
+    bkRekom(A);
+  }
+  function bkRekom(A) {
+    var box = clear($('bkRekom')), out = [];
+    var tinggi = A.subs.filter(function (u) { return u.status === 'Tinggi'; }).sort(function (a, b) { return b.indeks - a.indeks; });
+    var rendah = A.subs.filter(function (u) { return u.status === 'Rendah'; }).sort(function (a, b) { return a.indeks - b.indeks; });
+    var usedDonor = {};
+    tinggi.forEach(function (u) {
+      var pool = rendah.filter(function (r) { return !usedDonor[r.key]; }); if (!pool.length) pool = rendah;
+      var donor = pool.filter(function (r) { return r.tim === u.tim; })[0] || pool[0]; if (donor) usedDonor[donor.key] = 1;
+      var drv = u.iP >= u.iS ? 'Terutama karena pagu per pegawai (' + bkJuta(u.paguPP) + ' juta, ' + fmt(u.iP, 2) + '× rata-rata)' : 'Terutama karena skor kegiatan per pegawai (' + fmt(u.skorPP, 1) + ', ' + fmt(u.iS, 2) + '× rata-rata)';
+      var tambah = Math.max(1, Math.ceil(u.ef * u.indeks - u.ef));
+      out.push(h('li', {}, h('b', { text: u.nama + ' — beban tinggi (indeks ' + fmt(u.indeks, 2) + '). ' }), drv + ' dengan ' + u.ef + ' pegawai efektif. ' +
+        'Secara proporsional, beban ini setara ±' + tambah + ' pegawai di atas jumlah saat ini. Pertimbangkan penguatan' + (donor ? ', misalnya penugasan sebagian anggota dari ' + donor.nama + ' (indeks ' + fmt(donor.indeks, 2) + (donor.tim === u.tim ? ', satu tim kerja' : ', ' + donor.tim) + ')' : '') + ', atau dukungan pegawai alih daya/pengelola kegiatan.'));
+    });
+    rendah.forEach(function (u) { out.push(h('li', {}, h('b', { text: u.nama + ' — beban rendah (indeks ' + fmt(u.indeks, 2) + '). ' }), u.ef + ' pegawai efektif menangani ' + u.nRO + ' RO / ' + u.nKeg + ' kegiatan (' + bkMiliar(u.pagu) + '). Dapat menjadi sumber penguatan PJ dengan beban tinggi atau diberi penugasan tambahan.')); });
+    A.subs.filter(function (u) { return u.status === 'Belum ada kegiatan'; }).forEach(function (u) { out.push(h('li', {}, h('b', { text: u.nama + ': ' }), 'belum ada program/kegiatan yang dipetakan.')); });
+    A.subs.filter(function (u) { return u.ef < u.n; }).forEach(function (u) { out.push(h('li', {}, h('b', { text: u.nama + ': ' }), (u.n - u.ef) + ' anggota sedang tugas belajar (meninggalkan tugas) atau BKO, sehingga tidak dihitung sebagai pegawai efektif.')); });
+    if (!out.length) out.push(h('li', { text: 'Sebaran beban kerja antar-PJ substansi relatif seimbang (semua indeks di antara ' + fmt(A.lo, 2) + ' dan ' + fmt(A.hi, 2) + ').' }));
+    box.appendChild(h('ul', { class: 'bk-rekom' }, out));
+    box.appendChild(h('div', { class: 'hint', text: 'Rekomendasi bersifat indikatif dari pagu dan bobot kegiatan; pastikan dengan kondisi riil (kompleksitas, sasaran, jadwal) sebelum menjadi dasar penataan tim kerja.' }));
+  }
+  function bkDetail(u) {
+    var dash = function (v) { return v === '' || v == null ? '—' : v; };
+    openModal([h('h3', { text: u.nama }), h('p', { class: 'hint', text: u.tim + (u.pjNama ? ' · ' + (u.tu ? 'Kasubbag' : 'PJ') + ': ' + u.pjNama : '') }),
+      h('div', { class: 'kpis kpis-sm' }, [['Anggota', u.n + (u.ef !== u.n ? ' (' + u.ef + ' efektif)' : '')], ['RO / kegiatan', u.nRO + ' / ' + u.nKeg], ['Pagu', bkMiliar(u.pagu)], ['Indeks', u.indeks == null || u.tu ? '—' : fmt(u.indeks, 2)]].map(function (x) { return h('div', { class: 'kpi' }, h('div', { class: 'k-label', text: x[0] }), h('div', { class: 'k-val', text: x[1] })); })),
+      h('h4', { text: 'Program / kegiatan' }),
+      u.items.length ? h('table', { class: 'tbl' }, h('thead', {}, h('tr', {}, ['Kode RO', 'Program', 'Target', 'Pagu', 'Bobot × kegiatan', ''].map(function (c) { return h('th', { text: c }); }))),
+        h('tbody', {}, u.items.map(function (it) {
+          return h('tr', {}, h('td', { class: 'nw', text: it.kode_ro }), h('td', { class: 'wraptxt' }, h('b', { text: it.program || it.ro }), h('div', { class: 'unit-split', text: it.kegiatan })),
+            h('td', { class: 'nw', text: it.target ? fmt(bkNum(it.target)) + ' ' + it.satuan : '—' }), h('td', { class: 'num nw', text: bkRp(bkNum(it.pagu)) }), h('td', { class: 'num', text: dash(it.bobot) + ' × ' + dash(it.jml_kegiatan) }),
+            h('td', {}, S.bk.canEdit ? h('button', { type: 'button', class: 'btn ghost sm', text: 'Ubah', onclick: function () { bkForm(it); } }) : null));
+        }))) : h('p', { class: 'muted', text: 'Belum ada kegiatan.' }),
+      h('h4', { text: 'Anggota (dari Tim Kerja)' }),
+      h('table', { class: 'tbl' }, h('thead', {}, h('tr', {}, ['Nama', 'Peran', 'Status', 'Keterangan'].map(function (c) { return h('th', { text: c }); }))),
+        h('tbody', {}, u.rows.map(function (r) { return h('tr', {}, h('td', {}, h('b', { text: r.nama }), h('div', { class: 'unit-split', text: r.jabatan + (u.tu && r.sub ? ' · ' + r.sub : '') })), h('td', { text: r.peran }), h('td', { text: r.status }), h('td', {}, bkEfektif(r) ? (r.kedudukan || '') : h('span', { class: 'st muted', text: (r.kedudukan || '') + ' — tidak dihitung' }))); }))),
+      h('div', { class: 'row end' }, h('button', { class: 'btn primary', text: 'Tutup', onclick: closeModal }))]);
+    $('modalCard').classList.add('wide', 'xwide');
+  }
+  var BK_COL = { t: '#E8730C', s: '#0069F6', r: '#9AA3AE' };
+  function bkBarChart(boxId, units, valFn, opts) {
+    var box = clear($(boxId)); box.style.height = Math.max(200, units.length * 36 + 60) + 'px';
+    var cv = h('canvas', { role: 'img', 'aria-label': opts.aria }); box.appendChild(cv);
+    var o = baseOpts(true); o.scales.x.ticks.precision = undefined; o.plugins.legend = { display: false };
+    var mx = opts.maxLabel || 44; o.scales.y.ticks.callback = function (v) { var l = String(units[v].nama); return l.length > mx ? l.slice(0, mx - 1) + '…' : l; };
+    o.layout = { padding: { top: opts.ref ? 16 : 4, right: 16 } };
+    o.plugins.tooltip.callbacks.title = function (it) { return units[it[0].dataIndex].nama; };
+    o.plugins.tooltip.callbacks.label = function (ctx) { return opts.tip(units[ctx.dataIndex]); };
+    if (opts.ref) {
+      o.plugins.refLine = { x: opts.ref };
+    }
+    var ch = new Chart(cv, { type: 'bar', options: o, plugins: [VALUE_LABELS, BK_REF], data: { labels: units.map(function (u) { return u.nama; }), datasets: [{
+      data: units.map(valFn), backgroundColor: units.map(function (u) { return opts.colorByStatus ? BK_COL[u.status === 'Tinggi' ? 't' : u.status === 'Rendah' ? 'r' : 's'] : BK_COL.s; }),
+      borderRadius: 4, borderSkipped: 'start', maxBarThickness: 22 }] } });
+    BK_CHARTS.push(ch);
+  }
+  var BK_REF = { id: 'bkRef', afterDatasetsDraw: function (chart) {
+    var r = chart.options.plugins.refLine; if (!r || r.x == null) return;
+    var x = chart.scales.x.getPixelForValue(r.x), a = chart.chartArea, c = chart.ctx;
+    c.save(); c.strokeStyle = '#0F0F0F'; c.setLineDash([4, 4]); c.lineWidth = 1; c.beginPath(); c.moveTo(x, a.top); c.lineTo(x, a.bottom); c.stroke();
+    c.setLineDash([]); c.fillStyle = '#0F0F0F'; c.font = '600 11px ' + FONT; c.textAlign = 'center'; c.fillText('rata-rata 1,00', x, a.top - 4); c.restore();
+  } };
+  function renderBkCharts(A) {
+    BK_CHARTS.forEach(function (c) { try { c.destroy(); } catch (e) {} }); BK_CHARTS = [];
+    var us = A.subs.filter(function (u) { return u.indeks != null; }).sort(function (a, b) { return b.indeks - a.indeks; });
+    $('bkChart1Note').textContent = 'Garis putus-putus = rata-rata PJ substansi (1,00). Indeks ≥ ' + fmt(A.hi, 2) + ' = beban tinggi, ≤ ' + fmt(A.lo, 2) + ' = beban rendah.';
+    append(clear($('bkLegend1')), [['t', 'Beban tinggi'], ['s', 'Seimbang'], ['r', 'Beban rendah']].map(function (x) { return h('span', {}, h('i', { class: 'lg-dot', style: 'background:' + BK_COL[x[0]] }), ' ' + x[1]); }));
+    bkBarChart('bkChart1', us, function (u) { return Math.round(u.indeks * 100) / 100; }, { aria: 'Indeks beban kerja per PJ', colorByStatus: true, ref: 1, tip: function (u) { return 'Indeks ' + fmt(u.indeks, 2) + ' · ' + u.status + ' · ' + u.ef + ' pegawai efektif'; } });
+    var u2 = A.subs.slice().sort(function (a, b) { return b.paguPP - a.paguPP; });
+    bkBarChart('bkChart2', u2, function (u) { return Math.round(u.paguPP / 1e5) / 10; }, { aria: 'Pagu per pegawai', maxLabel: 30, tip: function (u) { return bkJuta(u.paguPP) + ' juta per pegawai · pagu ' + bkMiliar(u.pagu) + ' · ' + u.ef + ' pegawai'; } });
+    var u3 = A.subs.slice().sort(function (a, b) { return b.skorPP - a.skorPP; });
+    bkBarChart('bkChart3', u3, function (u) { return Math.round(u.skorPP * 10) / 10; }, { aria: 'Skor kegiatan per pegawai', maxLabel: 30, tip: function (u) { return 'Skor ' + fmt(u.skorPP, 1) + ' per pegawai · ' + u.nKeg + ' kegiatan · ' + u.ef + ' pegawai'; } });
+  }
+  function bkUnitOptions(sel, cur, withAll) {
+    var A = S.bkA; clear(sel);
+    if (withAll) sel.appendChild(h('option', { value: '', text: 'Semua penanggung jawab' }));
+    else sel.appendChild(h('option', { value: '', text: '— belum dipetakan —' }));
+    var tims = {}; A.units.forEach(function (u) { (tims[u.tim] = tims[u.tim] || []).push(u); });
+    Object.keys(tims).forEach(function (t) { sel.appendChild(h('optgroup', { label: t }, tims[t].map(function (u) { return h('option', { value: u.key, text: u.nama }); }))); });
+    if (withAll) sel.appendChild(h('option', { value: '__none', text: '⚠ Belum dipetakan' }));
+    sel.value = cur || '';
+  }
+  function renderBkKegiatan(A) {
+    var sel = $('bkFUnit'), cur = sel.value; bkUnitOptions(sel, cur, true);
+    var q = $('bkCari').value.trim().toLowerCase(), f = sel.value, items = S.bk.items.filter(function (it) {
+      if (f === '__none' ? it._unit : f && it._unit !== f) return false;
+      return !q || (it.kode_ro + ' ' + it.ro + ' ' + it.program + ' ' + it.kegiatan + ' ' + it.pj_file).toLowerCase().indexOf(q) >= 0;
+    });
+    var tot = items.reduce(function (a, it) { return a + bkNum(it.pagu); }, 0);
+    $('bkKegNote').textContent = items.length + ' baris · pagu ' + bkRp(tot);
+    var um = {}; A.units.forEach(function (u) { um[u.key] = u; });
+    var t = clear($('tblBkKeg'));
+    append(t, h('thead', {}, h('tr', {}, ['Kode RO', 'Rincian output / program / kegiatan', 'Target', 'Pagu', 'Penanggung jawab', 'Bobot', 'Kegiatan', 'Jam kerja', ''].map(function (c, i) { return h('th', { class: i === 3 || (i >= 5 && i <= 7) ? 'num' : '', text: c }); }))));
+    t.appendChild(h('tbody', {}, items.length ? items.map(function (it) {
+      var u = um[it._unit];
+      return h('tr', {}, h('td', { class: 'nw', text: it.kode_ro }), h('td', { class: 'wraptxt' }, h('div', { class: 'unit-split', text: it.ro }), h('b', { text: it.program }), h('div', { class: 'hint', text: it.kegiatan })),
+        h('td', { class: 'nw', text: it.target ? fmt(bkNum(it.target)) + ' ' + it.satuan : '—' }), h('td', { class: 'num nw', text: bkRp(bkNum(it.pagu)) }),
+        h('td', {}, u ? [h('b', { text: u.nama }), h('div', { class: 'unit-split', text: u.tim })] : h('span', { class: 'st kurang', text: 'Belum dipetakan: ' + (it.pj_file || '—') })),
+        h('td', { class: 'num', text: it.bobot }), h('td', { class: 'num', text: it.jml_kegiatan }), h('td', { class: 'num', text: it.jam_kerja ? fmt(bkNum(it.jam_kerja)) : '—' }),
+        h('td', {}, S.bk.canEdit ? h('div', { class: 'row' }, h('button', { type: 'button', class: 'btn ghost sm', text: 'Ubah', onclick: function () { bkForm(it); } }),
+          h('button', { type: 'button', class: 'btn ghost sm', text: 'Hapus', onclick: function () { confirmModal('Hapus kegiatan', [h('p', { text: it.kode_ro + ' — ' + (it.program || it.ro) })], 'Hapus', function () { loading(true); withToken('apiDeleteBebanItem', it.id).then(function () { toast('Kegiatan dihapus.'); loadBeban(); }).catch(function (e) { toast(e.message); }).finally(function () { loading(false); }); }); } })) : null));
+    }) : h('tr', {}, h('td', { colspan: 9, class: 'muted', text: S.bk.items.length ? 'Tidak ada kegiatan sesuai filter.' : 'Belum ada data. Gunakan "Impor sebaran program".' }))));
+  }
+  $('bkCari').addEventListener('input', function () { renderBkKegiatan(S.bkA); });
+  $('bkFUnit').addEventListener('change', function () { renderBkKegiatan(S.bkA); });
+  function renderBkAbk(A) {
+    var withJam = A.units.filter(function (u) { return u.jam > 0; }).length;
+    $('bkAbkNote').textContent = 'Kebutuhan pegawai = Σ estimasi jam kerja per tahun ÷ ' + fmt(A.jamEf) + ' jam kerja efektif per pegawai per tahun. ' +
+      (withJam ? '' : 'Belum ada estimasi jam kerja — isi kolom "Jam kerja/tahun" pada tiap kegiatan (Daftar program & kegiatan › Ubah).');
+    var t = clear($('tblBkAbk'));
+    append(t, h('thead', {}, h('tr', {}, ['Unit', 'Kegiatan berestimasi', 'Σ jam kerja/tahun', 'Kebutuhan pegawai', 'Pegawai efektif', 'Selisih', 'Keterangan'].map(function (c, i) { return h('th', { class: i && i < 6 ? 'num' : '', text: c }); }))));
+    t.appendChild(h('tbody', {}, A.units.map(function (u) {
+      var keb = u.kebutuhan, sel = keb == null ? null : u.ef - keb;
+      var ket = keb == null ? 'belum ada estimasi jam' : sel < -0.5 ? 'Kekurangan ±' + fmt(Math.abs(sel), 1) + ' pegawai' : sel > 0.5 ? 'Kelebihan ±' + fmt(sel, 1) + ' pegawai' : 'Sesuai';
+      return h('tr', {}, h('td', {}, h('b', { text: u.nama }), h('div', { class: 'unit-split', text: u.tim })), h('td', { class: 'num', text: u.jamItems + ' / ' + u.nRO }), h('td', { class: 'num', text: u.jam ? fmt(u.jam) : '—' }),
+        h('td', { class: 'num', text: keb == null ? '—' : fmt(keb, 1) }), h('td', { class: 'num', text: u.ef }), h('td', { class: 'num', text: sel == null ? '—' : (sel > 0 ? '+' : '') + fmt(sel, 1) }),
+        h('td', {}, h('span', { class: 'st ' + (keb == null ? 'muted' : sel < -0.5 ? 'kurang' : sel > 0.5 ? 'lebih' : 'pas'), text: ket })));
+    })));
+  }
+  function renderBkMetode(A) {
+    append(clear($('bkMetodeBody')), [h('h3', { style: 'margin-top:0', text: 'Metode perhitungan' }),
+      h('ol', {}, [
+        'Unit analisis: setiap penanggung jawab (PJ) substansi pada Tim Kerja Pembelajaran, Kemahasiswaan, dan Penjaminan Mutu sesuai nota dinas tim kerja. Subbagian Tata Usaha dianalisis terpisah sebagai dukungan manajemen.',
+        'Pegawai efektif = anggota PJ (termasuk PJ) yang tidak sedang tugas belajar meninggalkan tugas dan tidak BKO di tempat lain, mengikuti Daftar Nominatif.',
+        'Skor kegiatan setiap baris = bobot kompleksitas (1–5; otomatis 3 untuk bantuan pemerintah, 2 untuk lainnya) × jumlah kegiatan (otomatis dihitung dari rincian "meliputi …", dapat diubah).',
+        'Rasio anggaran = (pagu PJ ÷ pegawai efektif) ÷ rata-rata seluruh PJ substansi. Rasio kegiatan = (skor PJ ÷ pegawai efektif) ÷ rata-rata.',
+        'Indeks beban = (' + A.wp + '% × rasio anggaran + ' + A.wk + '% × rasio kegiatan). Indeks 1,00 = rata-rata; ≥ ' + fmt(A.hi, 2) + ' beban tinggi; ≤ ' + fmt(A.lo, 2) + ' beban rendah.',
+        'ABK (opsional): bila estimasi jam kerja per tahun diisi untuk kegiatan, kebutuhan pegawai = Σ jam ÷ ' + fmt(A.jamEf) + ' jam kerja efektif/tahun, dibandingkan dengan pegawai efektif.'
+      ].map(function (x) { return h('li', { text: x }); })),
+      h('p', { class: 'hint', text: 'Bobot, jam kerja efektif, dan batas indeks dapat diubah ADMIN/PENGELOLA melalui "Pengaturan analisis". Perubahan anggota PJ dilakukan di tab Tim Kerja; perubahan status pegawai (tugas belajar, BKO) di Daftar Nominatif.' })]);
+  }
+  /** Perkiraan jumlah kegiatan dari uraian "… meliputi A, B, dan C". */
+  function bkCountKeg(txt) {
+    var m = String(txt || '').match(/meliputi\s+([\s\S]*)$/i); if (!m) return 1;
+    var x = m[1].replace(/\([^)]*\)/g, '').replace(/\.\s*$/, '');
+    var parts = x.split(/,\s*|\s+serta\s+/i).map(function (p) { return p.replace(/^(dan|serta)\s+/i, '').trim(); }).filter(function (p) { return p.length > 1; });
+    return Math.max(1, Math.min(50, parts.length));
+  }
+  function bkAutoBobot(txt) { return /bantuan pemerintah|banpem/i.test(txt || '') ? 3 : 2; }
+  function bkForm(it) {
+    var x = it || {}, inp = function (k, o) { return h('input', Object.assign({ value: x[k] == null ? '' : x[k] }, o || {})); };
+    var f = { kode_ro: inp('kode_ro', { maxlength: 30 }), ro: inp('ro', { maxlength: 300 }), target: inp('target', { inputmode: 'decimal' }), satuan: inp('satuan', { maxlength: 40 }),
+      pagu: inp('pagu', { inputmode: 'numeric' }), program: inp('program', { maxlength: 400 }), kegiatan: h('textarea', { rows: 3, maxlength: 1500 }, x.kegiatan || ''),
+      jml_kegiatan: inp('jml_kegiatan', { type: 'number', min: 1, max: 200 }), jam_kerja: inp('jam_kerja', { type: 'number', min: 0, placeholder: 'opsional, untuk ABK' }), catatan: inp('catatan', { maxlength: 300 }) };
+    var bob = h('select', {}, [[1, '1 — sederhana'], [2, '2 — sedang'], [3, '3 — kompleks (mis. bantuan pemerintah)'], [4, '4 — sangat kompleks'], [5, '5 — luar biasa']].map(function (o) { return h('option', { value: String(o[0]), text: o[1] }); }));
+    bob.value = String(x.bobot || bkAutoBobot(x.kegiatan || ''));
+    if (!it) f.jml_kegiatan.value = '1';
+    var unit = h('select', {}); bkUnitOptions(unit, x._unit || '', false);
+    var err = h('div', { class: 'msg err hidden' }), full = { style: 'grid-column:1/-1' };
+    openModal([h('h3', { text: it ? 'Ubah program / kegiatan' : 'Tambah program / kegiatan' }),
+      h('div', { class: 'form-2' }, h('label', {}, 'Kode RO', f.kode_ro), h('label', {}, 'Penanggung jawab', unit), h('label', full, 'Rincian output', f.ro), h('label', full, 'Program', f.program),
+        h('label', full, 'Uraian kegiatan', f.kegiatan), h('label', {}, 'Target', f.target), h('label', {}, 'Satuan', f.satuan), h('label', full, 'Pagu (Rp)', f.pagu),
+        h('label', {}, 'Bobot kompleksitas', bob), h('label', {}, 'Jumlah kegiatan', f.jml_kegiatan), h('label', {}, 'Estimasi jam kerja / tahun', f.jam_kerja), h('label', {}, 'Catatan', f.catatan),
+        x.pj_file ? h('div', { class: 'hint', style: 'grid-column:1/-1', text: 'PJ di file sumber: ' + x.pj_file + (x.tim_file ? ' · ' + x.tim_file : '') }) : null), err,
+      h('div', { class: 'row end' }, h('button', { class: 'btn ghost', text: 'Batal', onclick: closeModal }), h('button', { class: 'btn primary', text: 'Simpan', onclick: function () {
+        var d = { id: x.id || '', tim_file: x.tim_file || '', pj_file: x.pj_file || '', bobot: bob.value };
+        Object.keys(f).forEach(function (k) { d[k] = f[k].value; });
+        var uk = unit.value.split('|'); d.unit_tim = unit.value ? uk[0] : ''; d.unit_sub = unit.value ? uk.slice(1).join('|') : '';
+        loading(true);
+        withToken('apiSaveBebanItem', d).then(function () { closeModal(); toast('Kegiatan tersimpan.'); loadBeban(); }).catch(function (e) { msg(err, e.message, 'err'); }).finally(function () { loading(false); });
+      } }))]);
+    $('modalCard').classList.add('wide');
+  }
+  $('btnBkAdd').addEventListener('click', function () { if (S.bk) bkForm(null); });
+  $('btnBkSet').addEventListener('click', function () {
+    var m = S.bk.meta, inp = function (k, o) { return h('input', Object.assign({ value: m[k] || '' }, o || {})); };
+    var f = { dasar: inp('dasar', { maxlength: 300 }), tahun: inp('tahun', { maxlength: 4, inputmode: 'numeric' }), w_pagu: inp('w_pagu', { type: 'number', min: 0, max: 100 }), w_keg: inp('w_keg', { type: 'number', min: 0, max: 100 }),
+      jam_efektif: inp('jam_efektif', { type: 'number', min: 100, max: 3000 }), batas_tinggi: inp('batas_tinggi', { type: 'number', step: '0.05', min: 1, max: 5 }), batas_rendah: inp('batas_rendah', { type: 'number', step: '0.05', min: 0, max: 1 }) };
+    var err = h('div', { class: 'msg err hidden' }), full = { style: 'grid-column:1/-1' };
+    openModal([h('h3', { text: 'Pengaturan analisis beban kerja' }), h('div', { class: 'form-2' }, h('label', full, 'Dasar / sumber data', f.dasar), h('label', {}, 'Tahun anggaran', f.tahun), h('span'),
+      h('label', {}, 'Bobot anggaran (%)', f.w_pagu), h('label', {}, 'Bobot kegiatan (%)', f.w_keg), h('label', {}, 'Jam kerja efektif / pegawai / tahun', f.jam_efektif), h('span'),
+      h('label', {}, 'Batas indeks beban tinggi', f.batas_tinggi), h('label', {}, 'Batas indeks beban rendah', f.batas_rendah)),
+      h('p', { class: 'hint', text: 'Jam kerja efektif 1.250 jam/tahun mengacu pada pedoman analisis beban kerja (Permenpan RB). Bobot anggaran dan kegiatan dinormalkan otomatis.' }), err,
+      h('div', { class: 'row end' }, h('button', { class: 'btn ghost', text: 'Batal', onclick: closeModal }), h('button', { class: 'btn primary', text: 'Simpan', onclick: function () {
+        var d = {}; Object.keys(f).forEach(function (k) { d[k] = f[k].value; });
+        loading(true); withToken('apiSaveBebanMeta', d).then(function () { closeModal(); toast('Pengaturan tersimpan.'); loadBeban(); }).catch(function (e) { msg(err, e.message, 'err'); }).finally(function () { loading(false); });
+      } }))]);
+    $('modalCard').classList.add('wide');
+  });
+  /** Impor file sebaran program: kolom Kode RO, Rincian Output, Target, Satuan, Pagu Anggaran, Tim Kerja, Penanggungjawab Program, Program, Program / Kegiatan. */
+  $('btnBkImport').addEventListener('click', function () {
+    var file = h('input', { type: 'file', accept: '.xlsx,.xls' }), prev = h('div'), err = h('div', { class: 'msg err hidden' });
+    var dasar = h('input', { maxlength: 300, value: S.bk.meta.dasar || '' }), tahun = h('input', { maxlength: 4, value: S.bk.meta.tahun || String(new Date().getFullYear() + 1) });
+    var parsed = null, btn = h('button', { class: 'btn primary', text: 'Simpan & ganti data', disabled: true });
+    file.addEventListener('change', function () {
+      var fl = file.files[0]; if (!fl) return;
+      if (!dasar.value) dasar.value = fl.name.replace(/\.xlsx?$/i, '').replace(/_/g, ' ');
+      loading(true);
+      ensureXlsx().then(function () { return fl.arrayBuffer(); }).then(function (buf) {
+        var wb = XLSX.read(buf, { type: 'array' }), rows = null, ws = null;
+        wb.SheetNames.some(function (n) { var a = XLSX.utils.sheet_to_json(wb.Sheets[n], { header: 1, defval: '' }); if (a.some(function (r) { return r.some(function (c) { return /kode\s*ro/i.test(String(c)); }); })) { rows = a; ws = n; return true; } return false; });
+        if (!rows) throw new Error('Kolom "Kode RO" tidak ditemukan pada file.');
+        var hi = rows.findIndex(function (r) { return r.some(function (c) { return /kode\s*ro/i.test(String(c)); }); }), hd = rows[hi].map(function (c) { return String(c).trim().toLowerCase(); });
+        var col = function (re, not) { return hd.findIndex(function (c) { return re.test(c) && !(not && not.test(c)); }); };
+        var C = { kode: col(/kode\s*ro/), ro: col(/rincian\s*output/), target: col(/target/), satuan: col(/satuan/), pagu: col(/pagu/), tim: col(/^tim/), pj: col(/penanggung|pengampu|pj/),
+          program: col(/^program\s*$/), kegiatan: col(/program\s*\/\s*kegiatan|kegiatan/) };
+        if (C.kode < 0 || C.pj < 0 || C.pagu < 0) throw new Error('Kolom wajib: Kode RO, Pagu Anggaran, Penanggungjawab.');
+        var U = bkUnits().list, out = [];
+        rows.slice(hi + 1).forEach(function (r) {
+          var v = function (k) { return C[k] >= 0 ? String(r[C[k]] == null ? '' : r[C[k]]).trim() : ''; };
+          if (!v('kode') || !v('pj')) return;
+          var keg = v('kegiatan'), u = bkMatch(U, v('pj'), v('tim'));
+          out.push({ kode_ro: v('kode'), ro: v('ro'), target: v('target'), satuan: v('satuan'), pagu: String(Number(String(r[C.pagu]).replace(/[^\d.-]/g, '')) || 0),
+            tim_file: v('tim'), pj_file: v('pj'), program: v('program'), kegiatan: keg, unit_tim: u ? u.tim : '', unit_sub: u ? u.sub : '', _unit: u ? u.key : '',
+            bobot: String(bkAutoBobot(keg)), jml_kegiatan: String(bkCountKeg(keg)), jam_kerja: '', catatan: '' });
+        });
+        if (!out.length) throw new Error('Tidak ada baris dengan Kode RO dan penanggung jawab.');
+        parsed = out; btn.disabled = false;
+        var tot = out.reduce(function (a, o) { return a + Number(o.pagu); }, 0);
+        append(clear(prev), [h('p', { class: 'hint', text: 'Lembar "' + ws + '": ' + out.length + ' baris · pagu ' + bkRp(tot) + '. Periksa pemetaan penanggung jawab; bobot dan jumlah kegiatan diisi otomatis dan dapat diubah setelah disimpan.' }),
+          h('div', { class: 'tbl-wrap', style: 'max-height:46vh' }, h('table', { class: 'tbl' }, h('thead', {}, h('tr', {}, ['Kode RO', 'Program', 'Pagu', 'PJ di file', 'Dipetakan ke', 'Bobot', 'Kegiatan'].map(function (c) { return h('th', { text: c }); }))),
+            h('tbody', {}, out.map(function (o) {
+              var sel = h('select', { style: 'max-width:260px' }); bkUnitOptions(sel, o._unit, false);
+              sel.addEventListener('change', function () { var k = sel.value.split('|'); o._unit = sel.value; o.unit_tim = sel.value ? k[0] : ''; o.unit_sub = sel.value ? k.slice(1).join('|') : ''; });
+              return h('tr', {}, h('td', { class: 'nw', text: o.kode_ro }), h('td', { class: 'wraptxt', text: o.program || o.ro }), h('td', { class: 'num nw', text: bkRp(Number(o.pagu)) }),
+                h('td', { class: 'wraptxt', text: o.pj_file }), h('td', {}, sel), h('td', { class: 'num', text: o.bobot }), h('td', { class: 'num', text: o.jml_kegiatan }));
+            }))))]);
+      }).catch(function (e) { parsed = null; btn.disabled = true; msg(err, e.message, 'err'); }).finally(function () { loading(false); });
+    });
+    btn.addEventListener('click', function () {
+      if (!parsed) return;
+      loading(true);
+      withToken('apiReplaceBebanKerja', parsed.map(function (o) { var c = Object.assign({}, o); delete c._unit; return c; }), { dasar: dasar.value, tahun: tahun.value })
+        .then(function (r) { closeModal(); toast(r.jumlah + ' kegiatan diimpor. Data sebelumnya diarsipkan.'); loadBeban(); }).catch(function (e) { msg(err, e.message, 'err'); }).finally(function () { loading(false); });
+    });
+    openModal([h('h3', { text: 'Impor sebaran program dan pengampu substansi' }),
+      h('p', { class: 'hint', text: 'Format: kolom Kode RO, Rincian Output, Target, Satuan, Pagu Anggaran, Tim Kerja, Penanggungjawab Program, Program, Program / Kegiatan. Data lama diganti dan diarsipkan. File diproses di peramban; hanya isi tabel yang dikirim ke basis data privat.' }),
+      h('div', { class: 'form-2' }, h('label', { style: 'grid-column:1/-1' }, 'File Excel', file), h('label', {}, 'Dasar / sumber data', dasar), h('label', {}, 'Tahun anggaran', tahun)), prev, err,
+      h('div', { class: 'row end' }, h('button', { class: 'btn ghost', text: 'Batal', onclick: closeModal }), btn)]);
+    $('modalCard').classList.add('wide', 'xwide');
+  });
+  function bkSummaryAoa(A) {
+    var head = ['Tim kerja', 'Penanggung jawab substansi', 'Nama PJ', 'Anggota', 'Pegawai efektif', 'PNS', 'PPPK', 'Alih daya', 'Jumlah RO', 'Jumlah kegiatan', 'Skor kegiatan', 'Pagu (Rp)', 'Pagu per pegawai (Rp)', 'Skor per pegawai', 'Indeks beban', 'Status', 'Σ jam kerja', 'Kebutuhan pegawai (ABK)'];
+    return [head].concat(A.units.map(function (u) {
+      return [u.tim, u.nama, u.pjNama, u.n, u.ef, u.pns, u.pppk, u.ad, u.nRO, u.nKeg, u.skor, u.pagu, Math.round(u.paguPP), Math.round(u.skorPP * 10) / 10,
+        u.tu || u.indeks == null ? '' : Math.round(u.indeks * 100) / 100, u.tu ? 'Dukungan manajemen' : u.status, u.jam || '', u.kebutuhan == null ? '' : Math.round(u.kebutuhan * 10) / 10];
+    }));
+  }
+  $('btnBkXlsx').addEventListener('click', function () {
+    if (!S.bk || !S.bk.items.length) return toast('Belum ada data beban kerja.');
+    var A = S.bkA; loading(true);
+    withToken('apiLogReport', 'xlsx', { names: true, filter: 'Analisis beban kerja · ' + S.bk.items.length + ' kegiatan' }).then(ensureXlsx).then(function () {
+      var wb = XLSX.utils.book_new(), um = {}; A.units.forEach(function (u) { um[u.key] = u; });
+      var ws1 = XLSX.utils.aoa_to_sheet(bkSummaryAoa(A)); ws1['!cols'] = [{ wch: 26 }, { wch: 46 }, { wch: 30 }].concat(new Array(15).fill({ wch: 13 }));
+      XLSX.utils.book_append_sheet(wb, ws1, 'Ringkasan per PJ');
+      var aoa = [['Kode RO', 'Rincian Output', 'Target', 'Satuan', 'Pagu Anggaran', 'Tim Kerja', 'Penanggungjawab Program', 'Program', 'Program / Kegiatan', 'Bobot', 'Jumlah kegiatan', 'Jam kerja/tahun', 'Catatan']].concat(S.bk.items.map(function (it) {
+        var u = um[it._unit];
+        return [it.kode_ro, it.ro, bkNum(it.target) || '', it.satuan, bkNum(it.pagu), u ? u.tim : it.tim_file, u ? u.nama : it.pj_file, it.program, it.kegiatan, bkNum(it.bobot), bkNum(it.jml_kegiatan), it.jam_kerja ? bkNum(it.jam_kerja) : '', it.catatan];
+      }));
+      var ws2 = XLSX.utils.aoa_to_sheet(aoa); ws2['!cols'] = [{ wch: 10 }, { wch: 40 }, { wch: 8 }, { wch: 10 }, { wch: 16 }, { wch: 22 }, { wch: 40 }, { wch: 40 }, { wch: 60 }, { wch: 7 }, { wch: 9 }, { wch: 10 }, { wch: 20 }];
+      XLSX.utils.book_append_sheet(wb, ws2, 'Program dan Kegiatan');
+      XLSX.writeFile(wb, 'Analisis_Beban_Kerja_' + dateTag() + '.xlsx'); toast('Analisis beban kerja diunduh.');
+    }).catch(function (e) { toast(e.message); }).finally(function () { loading(false); });
+  });
+  $('btnBkPdf').addEventListener('click', function () {
+    if (!S.bk || !S.bk.items.length) return toast('Belum ada data beban kerja.');
+    var A = S.bkA, by = (S.user && (S.user.nama || S.user.username)) || '', at = new Date().toLocaleString('id-ID', { dateStyle: 'long', timeStyle: 'short' });
+    loading(true);
+    withToken('apiLogReport', 'pdf', { names: true, filter: 'Analisis beban kerja' }).then(function () {
+      var area = clear($('printArea')), aoa = bkSummaryAoa(A), keep = [1, 2, 4, 8, 9, 11, 12, 14, 15];
+      var wrap = h('div', { class: 'rp rp-land rp-nom' }, h('div', { class: 'rp-head' },
+        h('div', {}, h('div', { class: 'rp-title', text: 'Analisis Beban Kerja Penanggung Jawab Substansi' }), h('div', { class: 'rp-sub', text: (S.meta && S.meta.satker) || '' }),
+          h('div', { class: 'rp-sub', text: (S.bk.meta.dasar || '') + (S.bk.meta.tahun ? ' · TA ' + S.bk.meta.tahun : '') + ' · bobot anggaran ' + A.wp + '% / kegiatan ' + A.wk + '%' })),
+        h('div', { class: 'rp-meta' }, h('div', { class: 'rp-conf', text: 'RAHASIA' }), h('div', { text: 'Dicetak oleh ' + by }), h('div', { text: at }))));
+      wrap.appendChild(h('table', {}, h('thead', {}, h('tr', {}, keep.map(function (i) { return h('th', { text: aoa[0][i] }); }))),
+        h('tbody', {}, aoa.slice(1).map(function (r) { return h('tr', {}, keep.map(function (i) { var v = r[i]; return h('td', { class: typeof v === 'number' ? 'num' : '', text: typeof v === 'number' ? (i === 14 ? fmt(v, 2) : fmt(v)) : String(v) }); })); }))));
+      var rk = $('bkRekom').cloneNode(true); if (!rk.childNodes.length) { bkRekom(A); rk = $('bkRekom').cloneNode(true); }
+      rk.removeAttribute('id'); wrap.appendChild(h('h2', { text: 'Catatan dan rekomendasi' })); wrap.appendChild(rk);
+      A.units.forEach(function (u) {
+        if (!u.items.length) return;
+        wrap.appendChild(h('h2', { text: u.nama + ' (' + u.tim + ')' }));
+        wrap.appendChild(h('table', {}, h('thead', {}, h('tr', {}, ['Kode RO', 'Program', 'Target', 'Pagu (Rp)', 'Bobot × kegiatan'].map(function (c) { return h('th', { text: c }); }))),
+          h('tbody', {}, u.items.map(function (it) { return h('tr', {}, h('td', { class: 'nw', text: it.kode_ro }), h('td', { text: it.program || it.ro }), h('td', { class: 'nw', text: it.target ? fmt(bkNum(it.target)) + ' ' + it.satuan : '' }), h('td', { class: 'num', text: fmt(bkNum(it.pagu)) }), h('td', { class: 'num', text: it.bobot + ' × ' + it.jml_kegiatan })); }))));
+      });
+      wrap.appendChild(h('div', { class: 'rp-foot', text: 'RAHASIA — dokumen internal. Dicetak oleh ' + by + ', ' + at + '.' }));
       area.appendChild(wrap);
       document.body.classList.add('printing');
       var done = function () { document.body.classList.remove('printing'); clear($('printArea')); window.removeEventListener('afterprint', done); };

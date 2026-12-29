@@ -58,6 +58,10 @@ Tab **Peta Jabatan** membandingkan kebutuhan (K) menurut Kepmen Diktisaintek Nom
 
 - **Pemutakhiran peta jabatan**: ADMIN dan PENGELOLA dapat menambah/mengubah/menghapus pembaruan formasi, serta mengelola *landasan perubahan* per surat dasar (ubah nomor/tanggal/instansi/perihal untuk semua jabatan sekaligus, atau hapus satu landasan beserta perubahannya). Semua tercatat di log audit.
 
+## Beban Kerja
+
+Tab **Beban Kerja** menganalisis beban kerja setiap penanggung jawab (PJ) substansi berdasarkan sebaran program/kegiatan (rincian output, target, pagu, PJ) yang diimpor dari Excel ke basis data privat. Anggota PJ diambil dari Tim Kerja (tersinkron dengan Daftar Nominatif); pegawai efektif tidak termasuk tugas belajar meninggalkan tugas dan BKO. Indeks beban = bobot × (pagu per pegawai ÷ rata-rata) + bobot × (skor kegiatan per pegawai ÷ rata-rata); skor = bobot kompleksitas × jumlah kegiatan. Tersedia ringkasan per PJ, grafik, rekomendasi, daftar kegiatan yang dapat diedit, ABK opsional (Σ jam kerja ÷ 1.250 jam efektif), ekspor Excel dan PDF. Subbagian Tata Usaha dianalisis terpisah sebagai dukungan manajemen.
+
 ## Struktur menu Layanan Kepegawaian
 
 Menu **Layanan Kepegawaian** (ADMIN & PENGELOLA) memiliki submenu: *Data pegawai* — Daftar Nominatif, Tugas Belajar, Impor Data (khusus ADMIN); *Layanan* — KGB, Kenaikan Pangkat, Satyalancana, Pensiun, Usulan & Status, Ulang Tahun. Panel lama Kelengkapan Data, Jabatan & Kelas, Data Pribadi, dan Status Kedudukan digabung ke Daftar Nominatif (filter kelengkapan/jabatan/kedudukan dan kolom Kelengkapan data).

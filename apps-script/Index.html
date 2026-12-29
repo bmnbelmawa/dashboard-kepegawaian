@@ -68,6 +68,7 @@
       <button data-tab="dash" class="active">Dashboard</button>
       <button data-tab="peta">Peta Jabatan</button>
       <button data-tab="tim">Tim Kerja</button>
+      <button data-tab="beban">Beban Kerja</button>
       <button data-tab="layanan" data-roles="ADMIN,PENGELOLA">Layanan Kepegawaian</button>
       <button data-tab="users" data-roles="ADMIN">Pengguna</button>
       <button data-tab="audit" data-roles="ADMIN">Log Audit</button>
@@ -236,6 +237,65 @@
             <span class="hint" id="tubelNote"></span>
           </div>
           <div class="tbl-wrap"><table class="tbl" id="tblTubel"></table></div>
+        </div>
+      </div>
+
+      <div class="tab hidden" id="tab-beban">
+        <div class="card">
+          <div class="card-h">
+            <div>
+              <h3 style="margin:0">Analisis Beban Kerja Penanggung Jawab Substansi</h3>
+              <div class="hint" id="bkDasar"></div>
+            </div>
+            <div class="row">
+              <button class="btn ghost sm" id="btnBkXlsx" type="button">Ekspor Excel</button>
+              <button class="btn ghost sm" id="btnBkPdf" type="button">Cetak PDF</button>
+              <button class="btn ghost sm hidden" id="btnBkSet" type="button">Pengaturan analisis</button>
+              <button class="btn ghost sm hidden" id="btnBkImport" type="button">Impor sebaran program</button>
+              <button class="btn primary sm hidden" id="btnBkAdd" type="button">+ Tambah kegiatan</button>
+            </div>
+          </div>
+          <div class="msg warn" style="margin-top:4px">🔒 Data internal — sebaran program, pagu, dan penempatan pegawai hanya untuk pengguna aplikasi kepegawaian.</div>
+          <div class="msg warn hidden" id="bkMap" style="margin-top:4px"></div>
+        </div>
+        <div class="kpis" id="bkKpis"></div>
+        <div class="seg" id="bkSeg" style="margin:0 0 14px"><button data-v="ringkas" class="active" type="button">Ringkasan per PJ</button><button data-v="grafik" type="button">Grafik</button><button data-v="kegiatan" type="button">Daftar program &amp; kegiatan</button><button data-v="abk" type="button">ABK (kebutuhan pegawai)</button><button data-v="metode" type="button">Metode</button></div>
+        <div id="bkRingkas">
+          <div class="card">
+            <div class="card-h"><div><h3 style="margin:0">Beban kerja per penanggung jawab substansi</h3><div class="hint" id="bkRingkasNote"></div></div></div>
+            <div class="tbl-wrap"><table class="tbl bk-tbl" id="tblBk"></table></div>
+          </div>
+          <div class="card"><h3 style="margin-top:0">Catatan dan rekomendasi</h3><div id="bkRekom"></div></div>
+          <div class="card">
+            <div class="card-h"><div><h3 style="margin:0">Dukungan manajemen (Subbagian Tata Usaha)</h3><div class="hint">Tidak dibandingkan dengan PJ substansi karena pagu memuat gaji dan operasional perkantoran seluruh satker.</div></div></div>
+            <div class="tbl-wrap"><table class="tbl bk-tbl" id="tblBkTu"></table></div>
+          </div>
+        </div>
+        <div id="bkGrafik" class="hidden">
+          <div class="card"><h3 style="margin-top:0">Indeks beban kerja per PJ</h3><div class="hint" id="bkChart1Note"></div><div class="legend-row" id="bkLegend1"></div><div class="chart-box" id="bkChart1"></div></div>
+          <div class="grid2">
+            <div class="card"><h3 style="margin-top:0">Pagu per pegawai efektif</h3><div class="hint">Juta rupiah per pegawai</div><div class="chart-box" id="bkChart2"></div></div>
+            <div class="card"><h3 style="margin-top:0">Skor kegiatan per pegawai efektif</h3><div class="hint">Σ (bobot × jumlah kegiatan) ÷ pegawai efektif</div><div class="chart-box" id="bkChart3"></div></div>
+          </div>
+        </div>
+        <div id="bkKegiatan" class="hidden">
+          <div class="card">
+            <div class="row" style="gap:10px;margin-bottom:8px">
+              <input id="bkCari" type="search" placeholder="Cari kode RO / program / kegiatan" style="max-width:300px" autocomplete="off">
+              <select id="bkFUnit" style="width:auto;max-width:340px" aria-label="Penanggung jawab"></select>
+              <span class="hint" id="bkKegNote"></span>
+            </div>
+            <div class="tbl-wrap"><table class="tbl" id="tblBkKeg"></table></div>
+          </div>
+        </div>
+        <div id="bkAbk" class="hidden">
+          <div class="card">
+            <div class="card-h"><div><h3 style="margin:0">Analisis beban kerja (ABK) — kebutuhan pegawai</h3><div class="hint" id="bkAbkNote"></div></div></div>
+            <div class="tbl-wrap"><table class="tbl" id="tblBkAbk"></table></div>
+          </div>
+        </div>
+        <div id="bkMetode" class="hidden">
+          <div class="card bk-metode" id="bkMetodeBody"></div>
         </div>
       </div>
 

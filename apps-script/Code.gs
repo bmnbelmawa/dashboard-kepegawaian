@@ -101,6 +101,11 @@ var API_FUNCS = {
   apiDeleteTimAnggota: function (a) { return apiDeleteTimAnggota(a[0], a[1]); },
   apiSaveTimMeta: function (a) { return apiSaveTimMeta(a[0], a[1]); },
   apiReplaceTimKerja: function (a) { return apiReplaceTimKerja(a[0], a[1], a[2]); },
+  apiGetBebanKerja: function (a) { return apiGetBebanKerja(a[0]); },
+  apiSaveBebanItem: function (a) { return apiSaveBebanItem(a[0], a[1]); },
+  apiDeleteBebanItem: function (a) { return apiDeleteBebanItem(a[0], a[1]); },
+  apiSaveBebanMeta: function (a) { return apiSaveBebanMeta(a[0], a[1]); },
+  apiReplaceBebanKerja: function (a) { return apiReplaceBebanKerja(a[0], a[1], a[2]); },
   apiGetLayanan: function (a) { return apiGetLayanan(a[0]); },
   apiSaveProfil: function (a) { return apiSaveProfil(a[0], a[1], a[2]); },
   apiReviewProfil: function (a) { return apiReviewProfil(a[0], a[1], a[2], a[3]); },
@@ -2107,3 +2112,141 @@ var BLN = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt',
 function fmtDate_(d) { return d && !isNaN(d) ? d.getDate() + ' ' + BLN[d.getMonth()] + ' ' + d.getFullYear() : ''; }
 function fmtMonth_(d) { return d ? BLN[d.getMonth()] + ' ' + d.getFullYear() : ''; }
 function fmtDateTime_(d) { d = new Date(d); return isNaN(d) ? '' : fmtDate_(d) + ' ' + pad2_(d.getHours()) + ':' + pad2_(d.getMinutes()); }
+
+
+/* ===================== ANALISIS BEBAN KERJA (program/kegiatan per penanggung jawab substansi) =====================
+ * Sebaran rincian output (RO), pagu, dan penanggung jawab disimpan HANYA di spreadsheet basis data (privat).
+ * Anggota tiap PJ diambil dari TIM_KERJA yang tersinkron dengan data nominatif. Analisis dihitung di peramban. */
+var BEBAN_SHEET = 'BEBAN_KERJA', BEBAN_META_SHEET = 'BEBAN_KERJA_META', BEBAN_ARSIP_SHEET = 'BEBAN_KERJA_ARSIP';
+var BEBAN_FIELDS = ['id', 'kode_ro', 'ro', 'target', 'satuan', 'pagu', 'tim_file', 'pj_file', 'program', 'kegiatan', 'unit_tim', 'unit_sub',
+  'bobot', 'jml_kegiatan', 'jam_kerja', 'catatan', 'urut', 'diubah_oleh', 'waktu'];
+var BEBAN_META_KEYS = ['dasar', 'tahun', 'w_pagu', 'w_keg', 'jam_efektif', 'batas_tinggi', 'batas_rendah'];
+var BEBAN_META_DEF = { dasar: '', tahun: '', w_pagu: '50', w_keg: '50', jam_efektif: '1250', batas_tinggi: '1.2', batas_rendah: '0.8' };
+
+function bebanSheet_() {
+  var sh = ensureSheet_(db_(), BEBAN_SHEET, BEBAN_FIELDS);
+  sh.getRange('A:S').setNumberFormat('@');
+  return sh;
+}
+function getBebanRows_() {
+  var sh = db_().getSheetByName(BEBAN_SHEET); if (!sh) return [];
+  var v = sh.getDataRange().getValues(), out = [];
+  for (var i = 1; i < v.length; i++) {
+    if (!v[i][0]) continue;
+    var o = { _row: i + 1 }; BEBAN_FIELDS.forEach(function (f, j) { o[f] = v[i][j] instanceof Date ? fmtDateTime_(v[i][j]) : String(v[i][j] == null ? '' : v[i][j]); });
+    o.urut = Number(o.urut) || i; out.push(o);
+  }
+  return out.sort(function (a, b) { return a.urut - b.urut; });
+}
+function getBebanMeta_() {
+  var sh = db_().getSheetByName(BEBAN_META_SHEET), o = {};
+  BEBAN_META_KEYS.forEach(function (k) { o[k] = BEBAN_META_DEF[k]; });
+  if (!sh) return o;
+  sh.getDataRange().getValues().slice(1).forEach(function (r) { if (BEBAN_META_KEYS.indexOf(String(r[0])) >= 0 && String(r[1]) !== '') o[r[0]] = String(r[1]); });
+  return o;
+}
+function cleanBebanMeta_(m) {
+  m = m || {}; var o = {};
+  var num = function (k, lo, hi) { var x = Number(String(m[k] == null ? BEBAN_META_DEF[k] : m[k]).replace(',', '.')); if (!isFinite(x) || x < lo || x > hi) throw userErr_('Nilai ' + k + ' harus ' + lo + '–' + hi + '.'); return String(x); };
+  o.dasar = String(m.dasar || '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 300);
+  o.tahun = String(m.tahun || '').replace(/\D/g, '').slice(0, 4);
+  o.w_pagu = num('w_pagu', 0, 100); o.w_keg = num('w_keg', 0, 100);
+  if (Number(o.w_pagu) + Number(o.w_keg) <= 0) throw userErr_('Bobot anggaran dan kegiatan tidak boleh keduanya 0.');
+  o.jam_efektif = num('jam_efektif', 100, 3000); o.batas_tinggi = num('batas_tinggi', 1, 5); o.batas_rendah = num('batas_rendah', 0, 1);
+  return o;
+}
+function writeBebanMeta_(meta) {
+  var sh = ensureSheet_(db_(), BEBAN_META_SHEET, ['kunci', 'nilai']);
+  sh.getRange('A:B').setNumberFormat('@');
+  var rows = BEBAN_META_KEYS.map(function (k) { return [k, meta[k]]; });
+  if (sh.getLastRow() > 1) sh.getRange(2, 1, sh.getLastRow() - 1, 2).clearContent();
+  sh.getRange(2, 1, rows.length, 2).setValues(rows);
+}
+function cleanBebanItem_(d) {
+  d = d || {};
+  var str = function (k, n) { return String(d[k] == null ? '' : d[k]).replace(/[\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, n); };
+  var num = function (k, lo, hi, def) {
+    var raw = String(d[k] == null ? '' : d[k]).trim(); if (raw === '') return def;
+    var x = Number(raw.replace(/[^\d.,-]/g, '').replace(/\.(?=\d{3}(\D|$))/g, '').replace(',', '.'));
+    if (!isFinite(x) || x < lo || x > hi) throw userErr_('Nilai ' + k + ' tidak valid.');
+    return String(Math.round(x * 100) / 100);
+  };
+  var o = { kode_ro: str('kode_ro', 30), ro: str('ro', 300), target: num('target', 0, 1e9, ''), satuan: str('satuan', 40), pagu: num('pagu', 0, 1e14, '0'),
+    tim_file: str('tim_file', 120), pj_file: str('pj_file', 200), program: str('program', 400), kegiatan: str('kegiatan', 1500),
+    unit_tim: str('unit_tim', 120), unit_sub: str('unit_sub', 160), bobot: num('bobot', 1, 5, '2'), jml_kegiatan: num('jml_kegiatan', 1, 200, '1'),
+    jam_kerja: num('jam_kerja', 0, 1e6, ''), catatan: str('catatan', 300) };
+  if (!o.ro && !o.program) throw userErr_('Rincian output atau program wajib diisi.');
+  return o;
+}
+function bebanRowArr_(id, o, urut, user) {
+  return [id, o.kode_ro, o.ro, o.target, o.satuan, o.pagu, o.tim_file, o.pj_file, o.program, o.kegiatan, o.unit_tim, o.unit_sub,
+    o.bobot, o.jml_kegiatan, o.jam_kerja, o.catatan, String(urut), user, new Date()];
+}
+function apiGetBebanKerja(token) {
+  return guard_(token, ROLES, function (s) {
+    var rows = getBebanRows_().map(function (r) { var o = {}; BEBAN_FIELDS.forEach(function (f) { o[f] = r[f]; }); o.diubah = (r.diubah_oleh || '') + (r.waktu ? ' · ' + r.waktu : ''); return o; });
+    audit_(s.u, 'LIHAT_BEBAN_KERJA', rows.length + ' kegiatan');
+    return { items: rows, meta: getBebanMeta_(), canEdit: PETA_EDITORS.indexOf(s.r) >= 0 };
+  });
+}
+function apiSaveBebanItem(token, d) {
+  return guard_(token, PETA_EDITORS, function (s) {
+    var o = cleanBebanItem_(d), id = String((d || {}).id || '');
+    var lock = LockService.getScriptLock(); lock.waitLock(20000);
+    try {
+      var sh = bebanSheet_(), rows = getBebanRows_(), old = id ? rows.filter(function (r) { return r.id === id; })[0] : null;
+      if (id && !old) throw userErr_('Data kegiatan tidak ditemukan. Muat ulang halaman.');
+      var urut = old ? old.urut : (rows.length ? Math.max.apply(null, rows.map(function (r) { return r.urut; })) + 1 : 1);
+      var row = bebanRowArr_(old ? old.id : 'bk-' + randomToken_().slice(0, 10), o, urut, s.u);
+      if (old) sh.getRange(old._row, 1, 1, row.length).setValues([row]); else sh.appendRow(row);
+    } finally { lock.releaseLock(); }
+    audit_(s.u, id ? 'UBAH_BEBAN_KERJA' : 'TAMBAH_BEBAN_KERJA', (o.kode_ro || '') + ' → ' + (o.unit_sub || o.unit_tim || 'belum dipetakan'));
+    return true;
+  });
+}
+function apiDeleteBebanItem(token, id) {
+  return guard_(token, PETA_EDITORS, function (s) {
+    var lock = LockService.getScriptLock(), info = ""; lock.waitLock(20000);
+    try {
+      var old = getBebanRows_().filter(function (r) { return r.id === String(id || ''); })[0];
+      if (!old) throw userErr_('Data kegiatan tidak ditemukan.');
+      info = old.kode_ro + ' ' + old.ro.slice(0, 60);
+      db_().getSheetByName(BEBAN_SHEET).deleteRow(old._row);
+    } finally { lock.releaseLock(); }
+    audit_(s.u, 'HAPUS_BEBAN_KERJA', info);
+    return true;
+  });
+}
+function apiSaveBebanMeta(token, meta) {
+  return guard_(token, PETA_EDITORS, function (s) {
+    var m = cleanBebanMeta_(meta);
+    writeBebanMeta_(m);
+    audit_(s.u, 'UBAH_PENGATURAN_BEBAN_KERJA', 'bobot ' + m.w_pagu + '/' + m.w_keg + ' · jam ' + m.jam_efektif);
+    return m;
+  });
+}
+function apiReplaceBebanKerja(token, rows, meta) {
+  return guard_(token, PETA_EDITORS, function (s) {
+    if (!Array.isArray(rows) || !rows.length || rows.length > 2000) throw userErr_('Data program/kegiatan tidak valid.');
+    var clean = rows.map(function (d) { return cleanBebanItem_(d); });
+    var cur = getBebanMeta_(); Object.keys(meta || {}).forEach(function (k) { if (meta[k] != null && meta[k] !== '') cur[k] = meta[k]; });
+    var m = cleanBebanMeta_(cur);
+    var lock = LockService.getScriptLock(); lock.waitLock(30000);
+    try {
+      var old = getBebanRows_();
+      if (old.length) {
+        var ar = ensureSheet_(db_(), BEBAN_ARSIP_SHEET, ['diarsipkan', 'oleh', 'dasar'].concat(BEBAN_FIELDS));
+        ar.getRange(ar.getLastRow() + 1, 1, old.length, 3 + BEBAN_FIELDS.length).setValues(old.map(function (r) {
+          return [new Date(), s.u, getBebanMeta_().dasar].concat(BEBAN_FIELDS.map(function (f) { return String(r[f] == null ? '' : r[f]); }));
+        }));
+      }
+      var sh = bebanSheet_();
+      if (sh.getLastRow() > 1) sh.getRange(2, 1, sh.getLastRow() - 1, BEBAN_FIELDS.length).clearContent();
+      sh.getRange(2, 1, clean.length, BEBAN_FIELDS.length).setValues(clean.map(function (o, i) { return bebanRowArr_('bk-' + randomToken_().slice(0, 10), o, i + 1, s.u); }));
+      writeBebanMeta_(m);
+    } finally { lock.releaseLock(); }
+    audit_(s.u, 'IMPOR_BEBAN_KERJA', clean.length + ' kegiatan · ' + (m.dasar || '').slice(0, 80));
+    return { jumlah: clean.length };
+  });
+}
+
