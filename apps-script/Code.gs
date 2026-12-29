@@ -2120,8 +2120,9 @@ function fmtDateTime_(d) { d = new Date(d); return isNaN(d) ? '' : fmtDate_(d) +
 var BEBAN_SHEET = 'BEBAN_KERJA', BEBAN_META_SHEET = 'BEBAN_KERJA_META', BEBAN_ARSIP_SHEET = 'BEBAN_KERJA_ARSIP';
 var BEBAN_FIELDS = ['id', 'kode_ro', 'ro', 'target', 'satuan', 'pagu', 'tim_file', 'pj_file', 'program', 'kegiatan', 'unit_tim', 'unit_sub',
   'bobot', 'jml_kegiatan', 'jam_kerja', 'catatan', 'urut', 'diubah_oleh', 'waktu'];
-var BEBAN_META_KEYS = ['dasar', 'tahun', 'w_pagu', 'w_keg', 'jam_efektif', 'batas_tinggi', 'batas_rendah'];
-var BEBAN_META_DEF = { dasar: '', tahun: '', w_pagu: '50', w_keg: '50', jam_efektif: '1250', batas_tinggi: '1.2', batas_rendah: '0.8' };
+var BEBAN_META_KEYS = ['dasar', 'tahun', 'w_pagu', 'w_keg', 'jam_efektif', 'batas_tinggi', 'batas_rendah', 'jam_mode', 'tahun_kal', 'jam_hari', 'allowance', 'cuti_lain'];
+var BEBAN_META_DEF = { dasar: '', tahun: '', w_pagu: '50', w_keg: '50', jam_efektif: '1250', batas_tinggi: '1.2', batas_rendah: '0.8',
+  jam_mode: 'kalender', tahun_kal: '2026', jam_hari: '7.5', allowance: '30', cuti_lain: '0' };
 
 function bebanSheet_() {
   var sh = ensureSheet_(db_(), BEBAN_SHEET, BEBAN_FIELDS);
@@ -2153,6 +2154,9 @@ function cleanBebanMeta_(m) {
   o.w_pagu = num('w_pagu', 0, 100); o.w_keg = num('w_keg', 0, 100);
   if (Number(o.w_pagu) + Number(o.w_keg) <= 0) throw userErr_('Bobot anggaran dan kegiatan tidak boleh keduanya 0.');
   o.jam_efektif = num('jam_efektif', 100, 3000); o.batas_tinggi = num('batas_tinggi', 1, 5); o.batas_rendah = num('batas_rendah', 0, 1);
+  o.jam_mode = String(m.jam_mode || BEBAN_META_DEF.jam_mode) === 'manual' ? 'manual' : 'kalender';
+  o.tahun_kal = String(m.tahun_kal || BEBAN_META_DEF.tahun_kal).replace(/\D/g, '').slice(0, 4) || BEBAN_META_DEF.tahun_kal;
+  o.jam_hari = num('jam_hari', 1, 12); o.allowance = num('allowance', 0, 60); o.cuti_lain = num('cuti_lain', 0, 60);
   return o;
 }
 function writeBebanMeta_(meta) {

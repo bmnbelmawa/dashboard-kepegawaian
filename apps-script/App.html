@@ -1932,6 +1932,30 @@
 
   /* ===================== ANALISIS BEBAN KERJA ===================== */
   var BK_TU = 'Subbagian Tata Usaha';
+  /** Libur nasional & cuti bersama per tahun (SKB 3 Menteri) untuk menghitung jam kerja efektif. */
+  var BK_KALENDER = {
+    2026: { dasar: 'SKB Menteri Agama Nomor 1497 Tahun 2025, Menteri Ketenagakerjaan Nomor 2 Tahun 2025, dan Menteri PANRB Nomor 5 Tahun 2025',
+      libur: [['2026-01-01', 'Tahun Baru 2026 Masehi'], ['2026-01-16', 'Isra Mikraj Nabi Muhammad SAW'], ['2026-02-17', 'Tahun Baru Imlek 2577 Kongzili'], ['2026-03-19', 'Hari Suci Nyepi (Tahun Baru Saka 1948)'],
+        ['2026-03-21', 'Idulfitri 1447 H'], ['2026-03-22', 'Idulfitri 1447 H'], ['2026-04-03', 'Wafat Yesus Kristus'], ['2026-04-05', 'Kebangkitan Yesus Kristus (Paskah)'], ['2026-05-01', 'Hari Buruh Internasional'],
+        ['2026-05-14', 'Kenaikan Yesus Kristus'], ['2026-05-27', 'Iduladha 1447 H'], ['2026-05-31', 'Hari Raya Waisak 2570 BE'], ['2026-06-01', 'Hari Lahir Pancasila'], ['2026-06-16', '1 Muharam Tahun Baru Islam 1448 H'],
+        ['2026-08-17', 'Proklamasi Kemerdekaan RI'], ['2026-08-25', 'Maulid Nabi Muhammad SAW'], ['2026-12-25', 'Kelahiran Yesus Kristus']],
+      cuti: [['2026-02-16', 'Tahun Baru Imlek 2577 Kongzili'], ['2026-03-18', 'Hari Suci Nyepi (Tahun Baru Saka 1948)'], ['2026-03-20', 'Idulfitri 1447 H'], ['2026-03-23', 'Idulfitri 1447 H'],
+        ['2026-03-24', 'Idulfitri 1447 H'], ['2026-05-15', 'Kenaikan Yesus Kristus'], ['2026-05-28', 'Iduladha 1447 H'], ['2026-12-24', 'Kelahiran Yesus Kristus']] }
+  };
+  var BK_HARI = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
+  function bkParseD(s) { var p = s.split('-'); return new Date(Number(p[0]), Number(p[1]) - 1, Number(p[2])); }
+  /** Jam kerja efektif setahun = (hari Senin–Jumat − libur nasional & cuti bersama pada hari kerja − pengurang lain) × jam kerja per hari × (100% − waktu luang). */
+  function bkJamKalender(m) {
+    var th = Number(m.tahun_kal) || 2026, kal = BK_KALENDER[th]; if (!kal) return null;
+    var hari = 0, weekend = 0, d = new Date(th, 0, 1);
+    while (d.getFullYear() === th) { hari++; if (d.getDay() === 0 || d.getDay() === 6) weekend++; d.setDate(d.getDate() + 1); }
+    var wd = function (x) { var g = bkParseD(x[0]).getDay(); return g !== 0 && g !== 6; };
+    var liburWD = kal.libur.filter(wd), cutiWD = kal.cuti.filter(wd), lain = bkNum(m.cuti_lain);
+    var hk = hari - weekend - liburWD.length - cutiWD.length - lain, jh = bkNum(m.jam_hari) || 7.5, al = bkNum(m.allowance);
+    return { tahun: th, kal: kal, hari: hari, weekend: weekend, senJum: hari - weekend, libur: kal.libur.length, liburWD: liburWD.length, liburWE: kal.libur.length - liburWD.length,
+      cuti: kal.cuti.length, cutiWD: cutiWD.length, lain: lain, hariKerja: hk, jamHari: jh, jamFormal: hk * jh, allowance: al, jamEfektif: Math.round(hk * jh * (100 - al) / 100), jamEfHari: jh * (100 - al) / 100 };
+  }
+  function bkJamEf(m) { if (m.jam_mode !== 'manual') { var k = bkJamKalender(m); if (k) return { jam: k.jamEfektif, kal: k }; } return { jam: bkNum(m.jam_efektif) || 1250, kal: null }; }
   var BK_CHARTS = [];
   S.bkView = 'ringkas';
   function loadBeban() {
@@ -1984,7 +2008,7 @@
       it._unit = u ? u.key : '';
       if (u) u.items.push(it); else unmapped.push(it);
     });
-    var wp = bkNum(m.w_pagu), wk = bkNum(m.w_keg), jamEf = bkNum(m.jam_efektif) || 1250, hi = bkNum(m.batas_tinggi) || 1.2, lo = bkNum(m.batas_rendah) || 0.8;
+    var JE = bkJamEf(m), wp = bkNum(m.w_pagu), wk = bkNum(m.w_keg), jamEf = JE.jam, hi = bkNum(m.batas_tinggi) || 1.2, lo = bkNum(m.batas_rendah) || 0.8;
     U.list.forEach(function (u) {
       u.n = u.rows.length; u.ef = u.rows.filter(bkEfektif).length;
       u.pjNama = (u.rows.filter(function (r) { return r.peran === 'Penanggung Jawab' || r.peran === 'Kepala Subbagian'; })[0] || {}).nama || '';
@@ -2007,7 +2031,7 @@
       u.indeks = (wp * u.iP + wk * u.iS) / ((wp + wk) || 1);
       u.status = u.indeks >= hi ? 'Tinggi' : u.indeks <= lo ? 'Rendah' : 'Seimbang';
     });
-    return { units: U.list, subs: subs, tu: U.list.filter(function (u) { return u.tu; })[0] || null, unmapped: unmapped, avgP: avgP, avgS: avgS, hi: hi, lo: lo, wp: wp, wk: wk, jamEf: jamEf };
+    return { units: U.list, subs: subs, tu: U.list.filter(function (u) { return u.tu; })[0] || null, unmapped: unmapped, avgP: avgP, avgS: avgS, hi: hi, lo: lo, wp: wp, wk: wk, jamEf: jamEf, jamKal: JE.kal };
   }
   function bkStatusChip(u) {
     var cls = u.status === 'Tinggi' ? 'kurang' : u.status === 'Seimbang' ? 'pas' : u.status === 'Rendah' ? 'lebih' : 'muted';
@@ -2167,7 +2191,37 @@
   }
   $('bkCari').addEventListener('input', function () { renderBkKegiatan(S.bkA); });
   $('bkFUnit').addEventListener('change', function () { renderBkKegiatan(S.bkA); });
+  function renderBkJam(A) {
+    var box = clear($('bkJamCard')), k = A.jamKal, m = S.bk.meta;
+    if (!k) {
+      append(box, [h('h3', { style: 'margin-top:0', text: 'Jam kerja efektif: ' + fmt(A.jamEf) + ' jam/tahun' }),
+        h('p', { class: 'hint', text: m.jam_mode === 'manual' ? 'Ditetapkan manual melalui Pengaturan analisis.' : 'Kalender libur nasional dan cuti bersama tahun ' + m.tahun_kal + ' belum tersedia; memakai nilai manual.' })]);
+      return;
+    }
+    var row = function (l, v, cls) { return h('tr', { class: cls || '' }, h('td', { text: l }), h('td', { class: 'num', text: v })); };
+    var lst = function (arr, cut) {
+      return h('table', { class: 'tbl' }, h('thead', {}, h('tr', {}, ['Tanggal', 'Hari', 'Keterangan', ''].map(function (c) { return h('th', { text: c }); }))),
+        h('tbody', {}, arr.map(function (x) { var dt = bkParseD(x[0]), g = dt.getDay(), we = g === 0 || g === 6;
+          return h('tr', { class: we ? 'muted' : '' }, h('td', { class: 'nw', text: dt.toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' }) }), h('td', { text: BK_HARI[g] }), h('td', { text: x[1] }),
+            h('td', {}, we ? h('span', { class: 'st muted', text: 'akhir pekan — tidak mengurangi' }) : h('span', { class: 'st lebih', text: cut })));
+        })));
+    };
+    append(box, [h('div', { class: 'card-h' }, h('div', {}, h('h3', { style: 'margin:0', text: 'Jam kerja efektif tahun ' + k.tahun + ': ' + fmt(k.jamEfektif) + ' jam' }),
+        h('div', { class: 'hint', text: 'Dasar libur nasional dan cuti bersama: ' + k.kal.dasar + '. Jam kerja ' + fmt(k.jamHari, 1) + ' jam/hari (37,5 jam/minggu, 5 hari kerja); waktu luang (allowance) ' + fmt(k.allowance) + '% sesuai pedoman ABK.' }))),
+      h('div', { class: 'grid2' },
+        h('table', { class: 'tbl bk-jam' }, h('tbody', {},
+          row('Jumlah hari dalam setahun', fmt(k.hari) + ' hari'), row('Sabtu dan Minggu', '− ' + fmt(k.weekend) + ' hari'), row('Hari Senin–Jumat', fmt(k.senJum) + ' hari', 'sub'),
+          row('Libur nasional pada hari kerja (' + k.liburWD + ' dari ' + k.libur + '; ' + k.liburWE + ' jatuh pada akhir pekan)', '− ' + fmt(k.liburWD) + ' hari'),
+          row('Cuti bersama pada hari kerja', '− ' + fmt(k.cutiWD) + ' hari'), k.lain ? row('Pengurang lain (mis. cuti tahunan)', '− ' + fmt(k.lain) + ' hari') : null,
+          row('Hari kerja efektif', fmt(k.hariKerja) + ' hari', 'sub'), row('× jam kerja per hari', fmt(k.jamHari, 1) + ' jam'), row('Jam kerja formal setahun', fmt(k.jamFormal) + ' jam', 'sub'),
+          row('− waktu luang (allowance) ' + fmt(k.allowance) + '%', '− ' + fmt(k.jamFormal - k.jamEfektif) + ' jam'),
+          row('Jam kerja efektif setahun', fmt(k.jamEfektif) + ' jam', 'tot'), row('(setara jam kerja efektif per hari)', fmt(k.jamEfHari, 2) + ' jam'))),
+        h('div', {}, h('p', { class: 'hint', style: 'margin-top:0', text: 'Pembanding: pedoman ABK memakai 1.250 jam/tahun (235 hari × 5,3 jam). Nilai tahun ' + k.tahun + ' dipakai untuk menghitung kebutuhan pegawai di bawah dan dapat diganti di Pengaturan analisis.' }),
+          h('details', {}, h('summary', { text: 'Daftar ' + k.libur + ' libur nasional ' + k.tahun }), lst(k.kal.libur, 'mengurangi 1 hari')),
+          h('details', {}, h('summary', { text: 'Daftar ' + k.cuti + ' cuti bersama ' + k.tahun }), lst(k.kal.cuti, 'mengurangi 1 hari'))))]);
+  }
   function renderBkAbk(A) {
+    renderBkJam(A);
     var withJam = A.units.filter(function (u) { return u.jam > 0; }).length;
     $('bkAbkNote').textContent = 'Kebutuhan pegawai = Σ estimasi jam kerja per tahun ÷ ' + fmt(A.jamEf) + ' jam kerja efektif per pegawai per tahun. ' +
       (withJam ? '' : 'Belum ada estimasi jam kerja — isi kolom "Jam kerja/tahun" pada tiap kegiatan (Daftar program & kegiatan › Ubah).');
@@ -2175,10 +2229,11 @@
     append(t, h('thead', {}, h('tr', {}, ['Unit', 'Kegiatan berestimasi', 'Σ jam kerja/tahun', 'Kebutuhan pegawai', 'Pegawai efektif', 'Selisih', 'Keterangan'].map(function (c, i) { return h('th', { class: i && i < 6 ? 'num' : '', text: c }); }))));
     t.appendChild(h('tbody', {}, A.units.map(function (u) {
       var keb = u.kebutuhan, sel = keb == null ? null : u.ef - keb;
-      var ket = keb == null ? 'belum ada estimasi jam' : sel < -0.5 ? 'Kekurangan ±' + fmt(Math.abs(sel), 1) + ' pegawai' : sel > 0.5 ? 'Kelebihan ±' + fmt(sel, 1) + ' pegawai' : 'Sesuai';
+      var parsial = keb != null && u.jamItems < u.nRO;
+      var ket = keb == null ? 'belum ada estimasi jam' : parsial ? 'Estimasi belum lengkap (' + u.jamItems + '/' + u.nRO + ' kegiatan)' : sel < -0.5 ? 'Kekurangan ±' + fmt(Math.abs(sel), 1) + ' pegawai' : sel > 0.5 ? 'Kelebihan ±' + fmt(sel, 1) + ' pegawai' : 'Sesuai';
       return h('tr', {}, h('td', {}, h('b', { text: u.nama }), h('div', { class: 'unit-split', text: u.tim })), h('td', { class: 'num', text: u.jamItems + ' / ' + u.nRO }), h('td', { class: 'num', text: u.jam ? fmt(u.jam) : '—' }),
         h('td', { class: 'num', text: keb == null ? '—' : fmt(keb, 1) }), h('td', { class: 'num', text: u.ef }), h('td', { class: 'num', text: sel == null ? '—' : (sel > 0 ? '+' : '') + fmt(sel, 1) }),
-        h('td', {}, h('span', { class: 'st ' + (keb == null ? 'muted' : sel < -0.5 ? 'kurang' : sel > 0.5 ? 'lebih' : 'pas'), text: ket })));
+        h('td', {}, h('span', { class: 'st ' + (keb == null || parsial ? 'muted' : sel < -0.5 ? 'kurang' : sel > 0.5 ? 'lebih' : 'pas'), text: ket })));
     })));
   }
   function renderBkMetode(A) {
@@ -2189,7 +2244,8 @@
         'Skor kegiatan setiap baris = bobot kompleksitas (1–5; otomatis 3 untuk bantuan pemerintah, 2 untuk lainnya) × jumlah kegiatan (otomatis dihitung dari rincian "meliputi …", dapat diubah).',
         'Rasio anggaran = (pagu PJ ÷ pegawai efektif) ÷ rata-rata seluruh PJ substansi. Rasio kegiatan = (skor PJ ÷ pegawai efektif) ÷ rata-rata.',
         'Indeks beban = (' + A.wp + '% × rasio anggaran + ' + A.wk + '% × rasio kegiatan). Indeks 1,00 = rata-rata; ≥ ' + fmt(A.hi, 2) + ' beban tinggi; ≤ ' + fmt(A.lo, 2) + ' beban rendah.',
-        'ABK (opsional): bila estimasi jam kerja per tahun diisi untuk kegiatan, kebutuhan pegawai = Σ jam ÷ ' + fmt(A.jamEf) + ' jam kerja efektif/tahun, dibandingkan dengan pegawai efektif.'
+        'ABK (opsional): bila estimasi jam kerja per tahun diisi untuk kegiatan, kebutuhan pegawai = Σ jam ÷ ' + fmt(A.jamEf) + ' jam kerja efektif/tahun, dibandingkan dengan pegawai efektif.',
+        A.jamKal ? 'Jam kerja efektif ' + A.jamKal.tahun + ' = (' + A.jamKal.senJum + ' hari Senin–Jumat − ' + A.jamKal.liburWD + ' libur nasional − ' + A.jamKal.cutiWD + ' cuti bersama' + (A.jamKal.lain ? ' − ' + A.jamKal.lain + ' hari lain' : '') + ') × ' + fmt(A.jamKal.jamHari, 1) + ' jam × ' + (100 - A.jamKal.allowance) + '% = ' + fmt(A.jamKal.jamEfektif) + ' jam (lihat tab ABK).' : 'Jam kerja efektif ditetapkan manual: ' + fmt(A.jamEf) + ' jam/tahun.'
       ].map(function (x) { return h('li', { text: x }); })),
       h('p', { class: 'hint', text: 'Bobot, jam kerja efektif, dan batas indeks dapat diubah ADMIN/PENGELOLA melalui "Pengaturan analisis". Perubahan anggota PJ dilakukan di tab Tim Kerja; perubahan status pegawai (tugas belajar, BKO) di Daftar Nominatif.' })]);
   }
@@ -2229,14 +2285,28 @@
   $('btnBkSet').addEventListener('click', function () {
     var m = S.bk.meta, inp = function (k, o) { return h('input', Object.assign({ value: m[k] || '' }, o || {})); };
     var f = { dasar: inp('dasar', { maxlength: 300 }), tahun: inp('tahun', { maxlength: 4, inputmode: 'numeric' }), w_pagu: inp('w_pagu', { type: 'number', min: 0, max: 100 }), w_keg: inp('w_keg', { type: 'number', min: 0, max: 100 }),
-      jam_efektif: inp('jam_efektif', { type: 'number', min: 100, max: 3000 }), batas_tinggi: inp('batas_tinggi', { type: 'number', step: '0.05', min: 1, max: 5 }), batas_rendah: inp('batas_rendah', { type: 'number', step: '0.05', min: 0, max: 1 }) };
+      jam_efektif: inp('jam_efektif', { type: 'number', min: 100, max: 3000 }), jam_hari: inp('jam_hari', { type: 'number', step: '0.5', min: 1, max: 12 }), allowance: inp('allowance', { type: 'number', min: 0, max: 60 }),
+      cuti_lain: inp('cuti_lain', { type: 'number', min: 0, max: 60 }), batas_tinggi: inp('batas_tinggi', { type: 'number', step: '0.05', min: 1, max: 5 }), batas_rendah: inp('batas_rendah', { type: 'number', step: '0.05', min: 0, max: 1 }) };
+    var jm = h('select', {}, h('option', { value: 'kalender', text: 'Dihitung dari kalender (libur nasional & cuti bersama)' }), h('option', { value: 'manual', text: 'Manual (isi jam efektif / tahun)' })); jm.value = m.jam_mode || 'kalender';
+    var tk = h('select', {}, Object.keys(BK_KALENDER).map(function (y) { return h('option', { value: y, text: y }); })); tk.value = BK_KALENDER[m.tahun_kal] ? m.tahun_kal : Object.keys(BK_KALENDER)[0];
+    var prevJam = h('div', { class: 'msg', style: 'grid-column:1/-1' });
+    var upd = function () {
+      var mm = { jam_mode: jm.value, tahun_kal: tk.value, jam_hari: f.jam_hari.value, allowance: f.allowance.value, cuti_lain: f.cuti_lain.value, jam_efektif: f.jam_efektif.value }, r = bkJamEf(mm);
+      prevJam.textContent = r.kal ? 'Hasil: ' + r.kal.hariKerja + ' hari kerja × ' + fmt(r.kal.jamHari, 1) + ' jam × ' + (100 - r.kal.allowance) + '% = ' + fmt(r.jam) + ' jam kerja efektif/tahun' : 'Hasil: ' + fmt(r.jam) + ' jam kerja efektif/tahun (manual)';
+      f.jam_efektif.disabled = jm.value !== 'manual'; tk.disabled = f.jam_hari.disabled = f.allowance.disabled = f.cuti_lain.disabled = jm.value === 'manual';
+    };
+    [jm, tk, f.jam_hari, f.allowance, f.cuti_lain, f.jam_efektif].forEach(function (el) { el.addEventListener('input', upd); el.addEventListener('change', upd); });
     var err = h('div', { class: 'msg err hidden' }), full = { style: 'grid-column:1/-1' };
+    setTimeout(upd, 0);
     openModal([h('h3', { text: 'Pengaturan analisis beban kerja' }), h('div', { class: 'form-2' }, h('label', full, 'Dasar / sumber data', f.dasar), h('label', {}, 'Tahun anggaran', f.tahun), h('span'),
-      h('label', {}, 'Bobot anggaran (%)', f.w_pagu), h('label', {}, 'Bobot kegiatan (%)', f.w_keg), h('label', {}, 'Jam kerja efektif / pegawai / tahun', f.jam_efektif), h('span'),
+      h('label', {}, 'Bobot anggaran (%)', f.w_pagu), h('label', {}, 'Bobot kegiatan (%)', f.w_keg),
+      h('label', {}, 'Dasar jam kerja efektif', jm), h('label', {}, 'Tahun kalender libur', tk),
+      h('label', {}, 'Jam kerja per hari', f.jam_hari), h('label', {}, 'Waktu luang / allowance (%)', f.allowance),
+      h('label', {}, 'Pengurang hari lain (mis. cuti tahunan)', f.cuti_lain), h('label', {}, 'Jam efektif manual / tahun', f.jam_efektif), prevJam,
       h('label', {}, 'Batas indeks beban tinggi', f.batas_tinggi), h('label', {}, 'Batas indeks beban rendah', f.batas_rendah)),
-      h('p', { class: 'hint', text: 'Jam kerja efektif 1.250 jam/tahun mengacu pada pedoman analisis beban kerja (Permenpan RB). Bobot anggaran dan kegiatan dinormalkan otomatis.' }), err,
+      h('p', { class: 'hint', text: 'Jam kerja efektif = hari kerja (Senin–Jumat dikurangi libur nasional dan cuti bersama) × jam kerja per hari × (100% − waktu luang). Pedoman ABK: waktu luang 30%, jam kerja 7,5 jam/hari. Bobot anggaran dan kegiatan dinormalkan otomatis.' }), err,
       h('div', { class: 'row end' }, h('button', { class: 'btn ghost', text: 'Batal', onclick: closeModal }), h('button', { class: 'btn primary', text: 'Simpan', onclick: function () {
-        var d = {}; Object.keys(f).forEach(function (k) { d[k] = f[k].value; });
+        var d = {}; Object.keys(f).forEach(function (k) { d[k] = f[k].value; }); d.jam_mode = jm.value; d.tahun_kal = tk.value;
         loading(true); withToken('apiSaveBebanMeta', d).then(function () { closeModal(); toast('Pengaturan tersimpan.'); loadBeban(); }).catch(function (e) { msg(err, e.message, 'err'); }).finally(function () { loading(false); });
       } }))]);
     $('modalCard').classList.add('wide');
@@ -2313,6 +2383,18 @@
       }));
       var ws2 = XLSX.utils.aoa_to_sheet(aoa); ws2['!cols'] = [{ wch: 10 }, { wch: 40 }, { wch: 8 }, { wch: 10 }, { wch: 16 }, { wch: 22 }, { wch: 40 }, { wch: 40 }, { wch: 60 }, { wch: 7 }, { wch: 9 }, { wch: 10 }, { wch: 20 }];
       XLSX.utils.book_append_sheet(wb, ws2, 'Program dan Kegiatan');
+      var k = A.jamKal;
+      if (k) {
+        var ja = [['Perhitungan jam kerja efektif tahun ' + k.tahun], ['Dasar: ' + k.kal.dasar], [], ['Uraian', 'Nilai', 'Satuan'], ['Jumlah hari dalam setahun', k.hari, 'hari'], ['Sabtu dan Minggu', -k.weekend, 'hari'], ['Hari Senin–Jumat', k.senJum, 'hari'],
+          ['Libur nasional pada hari kerja', -k.liburWD, 'hari'], ['Cuti bersama pada hari kerja', -k.cutiWD, 'hari'], ['Pengurang lain', -k.lain, 'hari'], ['Hari kerja efektif', k.hariKerja, 'hari'],
+          ['Jam kerja per hari', k.jamHari, 'jam'], ['Jam kerja formal setahun', k.jamFormal, 'jam'], ['Waktu luang (allowance)', k.allowance, '%'], ['Jam kerja efektif setahun', k.jamEfektif, 'jam'], [],
+          ['Tanggal', 'Hari', 'Jenis', 'Keterangan', 'Mengurangi hari kerja']];
+        k.kal.libur.map(function (x) { return [x, 'Libur nasional']; }).concat(k.kal.cuti.map(function (x) { return [x, 'Cuti bersama']; })).sort(function (a, b) { return a[0][0] < b[0][0] ? -1 : 1; }).forEach(function (x) {
+          var g = bkParseD(x[0][0]).getDay(); ja.push([x[0][0], BK_HARI[g], x[1], x[0][1], g === 0 || g === 6 ? 'Tidak (akhir pekan)' : 'Ya']);
+        });
+        var ws3 = XLSX.utils.aoa_to_sheet(ja); ws3['!cols'] = [{ wch: 34 }, { wch: 12 }, { wch: 16 }, { wch: 40 }, { wch: 20 }];
+        XLSX.utils.book_append_sheet(wb, ws3, 'Jam Kerja Efektif ' + k.tahun);
+      }
       XLSX.writeFile(wb, 'Analisis_Beban_Kerja_' + dateTag() + '.xlsx'); toast('Analisis beban kerja diunduh.');
     }).catch(function (e) { toast(e.message); }).finally(function () { loading(false); });
   });
