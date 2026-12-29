@@ -1999,6 +1999,83 @@
   function bkRp(v) { return 'Rp' + fmt(Math.round(v)); }
   function bkJuta(v) { return fmt(v / 1e6, 1); }
   function bkMiliar(v) { return fmt(v / 1e9, 2) + ' M'; }
+  /* ---------- Penaksir jam kerja ABK (norma waktu × volume) ---------- */
+  var BK_JENIS = {
+    banpem: { label: 'Bantuan pemerintah', vol: 'penerima bantuan' },
+    bimtek: { label: 'Bimtek / workshop / pembinaan', vol: 'lembaga/peserta binaan' },
+    ajang: { label: 'Ajang / kompetisi mahasiswa', vol: 'peserta binaan' },
+    layanan: { label: 'Layanan administrasi (permohonan)', vol: 'permohonan' },
+    regulasi: { label: 'Penyusunan regulasi / kebijakan', vol: 'rancangan' },
+    tu: { label: 'Layanan dukungan manajemen (rutin)', vol: 'bulan' },
+    manual: { label: 'Rincian manual', vol: '' }
+  };
+  function bkAkronim(t) { var m = String(t || '').match(/\([A-Z][^()]{1,30}\)/g); return m ? m.length : 0; }
+  function bkDetectJenis(it, isTu) {
+    var t = (it.ro + ' ' + it.program + ' ' + it.kegiatan).toLowerCase();
+    if (isTu) return 'tu';
+    if (/peraturan|perpres|rancangan|ratifikasi/.test(t) && !/bantuan/.test(t)) return 'regulasi';
+    if (/layanan administrasi|legalisir|penomoran ijazah/.test(t)) return 'layanan';
+    if (/ajang|kontes|kompetisi|lomba|olimpiade|university games|berprestasi/.test(t)) return 'ajang';
+    if (/bantuan pemerintah|banpem|pemberian bantuan|hibah|pendanaan|ppk ormawa|penguatan kapasitas organisasi/.test(t)) return 'banpem';
+    return 'bimtek';
+  }
+  /** Volume dasar dari target; target kosong (RO dibagi beberapa PJ) = target RO × porsi pagu baris ini. */
+  function bkVolTarget(it, items) {
+    var t = bkNum(it.target);
+    if (t) return { v: t, sat: it.satuan || '', est: false };
+    var sib = items.filter(function (x) { return x.kode_ro === it.kode_ro && x.ro === it.ro; }), base = sib.filter(function (x) { return bkNum(x.target); })[0];
+    if (!base) return { v: 0, sat: '', est: true };
+    var tot = sib.reduce(function (a, x) { return a + bkNum(x.pagu); }, 0) || 1;
+    return { v: Math.max(1, Math.round(bkNum(base.target) * bkNum(it.pagu) / tot)), sat: base.satuan || '', est: true };
+  }
+  /** Rincian tahapan: [nama, norma jam, volume, satuan volume]. Norma adalah estimasi awal dan dapat diubah. */
+  function bkEstimasi(it, items, isTu) {
+    var j = bkDetectJenis(it, isTu), T = bkVolTarget(it, items), t = (it.ro + ' ' + it.program + ' ' + it.kegiatan).toLowerCase(), R = [], note = [];
+    var lembaga = /lembaga/i.test(T.sat), orang = /orang/i.test(T.sat), jml = bkNum(it.jml_kegiatan) || 1;
+    if (T.est && T.v) note.push('volume diperkirakan dari target RO × porsi pagu');
+    if (j === 'banpem') {
+      var per = /magang|atlet|mobility|aims/.test(t) ? 1 : /sertifikasi|uji kompetensi/.test(t) ? 50 : /ormawa|organisasi kemahasiswaan/.test(t) ? 15 : 5;
+      var pen = lembaga ? T.v : orang ? Math.max(1, Math.round(T.v / per)) : Math.max(1, T.v);
+      if (orang && per > 1) note.push('penerima = target orang ÷ ' + per + ' (perkiraan ' + (per === 50 ? 'lembaga penyelenggara' : per === 15 ? 'tim ormawa' : 'tim/proposal') + ')');
+      R = [['Penyusunan pedoman/juknis, SK tim pelaksana & reviewer', 120, 1, 'kegiatan'], ['Sosialisasi & pengelolaan pendaftaran', 60, 1, 'kegiatan'],
+        ['Seleksi administrasi & substansi (termasuk pengusul tidak lolos)', 2, pen, 'penerima'], ['Penetapan penerima, SK & perjanjian', 1, pen, 'penerima'], ['Penetapan & perjanjian (koordinasi)', 40, 1, 'kegiatan'],
+        ['Penyaluran dana (verifikasi rekening, SPM)', 0.5, pen, 'penerima'], ['Monitoring & evaluasi pelaksanaan', 1.5, pen, 'penerima'], ['Monev (perencanaan & rekap)', 40, 1, 'kegiatan'],
+        ['Verifikasi laporan/LPJ penerima', 1, pen, 'penerima'], ['Laporan akhir kegiatan', 40, 1, 'kegiatan']];
+      if (/bimtek|bimbingan teknis|workshop|pelatihan|pembinaan/.test(t)) R.push(['Bimtek/workshop pendukung (per angkatan)', 152, 2, 'angkatan']);
+      if (/sistem informasi|simkatmawa|spada|sistem perizinan|pengembangan sistem/.test(t)) R.push(['Pengelolaan & pengembangan sistem informasi', 240, 1, 'tahun']);
+    } else if (j === 'bimtek') {
+      var peserta = Math.max(1, T.v || 40), angk = Math.max(1, Math.ceil(peserta / (lembaga ? 40 : 50)));
+      R = [['Perencanaan & penyusunan KAK/TOR, materi', 40, 1, 'program'], ['Persiapan angkatan (undangan, narasumber, akomodasi)', 40, angk, 'angkatan'],
+        ['Pelaksanaan (3 hari × 8 jam × 3 orang)', 72, angk, 'angkatan'], ['Pertanggungjawaban keuangan & laporan angkatan', 40, angk, 'angkatan'],
+        ['Pendampingan/tindak lanjut peserta binaan', 2, peserta, lembaga ? 'lembaga' : 'peserta'], ['Laporan akhir', 24, 1, 'program']];
+      if (/penyusunan|standar|instrumen|pedoman|kurikulum/.test(t)) R.push(['Penyusunan standar/pedoman/instrumen', 160, 1, 'dokumen']);
+      if (/tracer|evaluasi data|pelaporan/.test(t)) R.push(['Pengolahan & evaluasi data pelaporan', 1, peserta, lembaga ? 'lembaga' : 'peserta']);
+    } else if (j === 'ajang') {
+      var aj = bkAkronim(it.kegiatan) || jml, ps = Math.max(0, T.v);
+      R = [['Penyusunan pedoman, juri & panitia (per ajang)', 80, aj, 'ajang'], ['Pendaftaran & seleksi tahap awal (per ajang)', 120, aj, 'ajang'],
+        ['Pelaksanaan final (5 hari × 8 jam × 4 orang, per ajang)', 160, aj, 'ajang'], ['Penetapan pemenang & penghargaan (per ajang)', 40, aj, 'ajang'],
+        ['Laporan & pertanggungjawaban (per ajang)', 60, aj, 'ajang'], ['Pembinaan/administrasi peserta', 1, ps, 'peserta']];
+      if (aj !== jml) note.push('jumlah ajang dihitung dari singkatan di uraian (' + aj + ')');
+    } else if (j === 'layanan') {
+      R = [['Verifikasi & proses permohonan layanan', 0.4, Math.max(1, T.v), 'permohonan'], ['Pengelolaan sistem, SOP & koordinasi per jenis layanan', 160, jml, 'jenis layanan'],
+        ['Penanganan pengaduan & konsultasi', 0.05, Math.max(1, T.v), 'permohonan'], ['Pelaporan layanan (bulanan)', 8, 12, 'bulan']];
+    } else if (j === 'regulasi') {
+      var big = /perpres|peraturan presiden|peraturan pemerintah|undang/.test(t);
+      R = [['Kajian & penyusunan naskah', big ? 300 : 200, Math.max(1, T.v || 1), 'rancangan'], ['Rapat pembahasan & harmonisasi', big ? 260 : 160, Math.max(1, T.v || 1), 'rancangan'],
+        ['Konsultasi publik / pemangku kepentingan', 80, Math.max(1, T.v || 1), 'rancangan'], ['Finalisasi & proses penetapan', big ? 160 : 80, Math.max(1, T.v || 1), 'rancangan']];
+    } else if (j === 'tu') {
+      var k = it.kode_ro || '';
+      if (/perkantoran/.test(t)) R = [['Pengelolaan gaji & tunjangan', 40, 12, 'bulan'], ['Pengadaan & SPM belanja operasional', 80, 12, 'bulan'], ['Pengelolaan kas & bendahara', 60, 12, 'bulan'], ['Operasional rumah tangga kantor', 80, 12, 'bulan']];
+      else if (/layanan umum/.test(t)) R = [['Pengalihan & penghapusan BMN', 200, 1, 'tahun'], ['Pengelolaan arsip aktif & inaktif', 60, 12, 'bulan'], ['Alih media arsip', 160, 1, 'tahun'], ['Penilaian & pemusnahan arsip', 120, 1, 'tahun']];
+      else if (/organisasi|tata kelola/.test(t)) R = [['Penataan SOP & proses bisnis', 160, 1, 'tahun'], ['Zona Integritas & reformasi birokrasi', 400, 1, 'tahun'], ['Pengawasan & akuntabilitas', 120, 1, 'tahun'], ['Pelayanan publik & budaya kerja', 200, 1, 'tahun']];
+      else if (/layanan bmn/.test(t)) R = [['Penatausahaan BMN', 30, 12, 'bulan']];
+      else if (/pemantauan|evaluasi program|anggaran/.test(t)) R = [['Revisi program & anggaran', 40, 6, 'revisi'], ['Monitoring program, anggaran & kinerja', 40, 12, 'bulan'], ['Penyusunan laporan kinerja (LAKIN)', 120, 1, 'dokumen'], ['Penyusunan RKA/Renja', 200, 1, 'dokumen']];
+      else if (/manajemen keuangan|laporan keuangan/.test(t)) R = [['Penyusunan laporan keuangan, LPJ & BMN', 24, Math.max(1, T.v || 12), 'dokumen']];
+      else R = [['Pelaksanaan layanan rutin', 80, 12, 'bulan']];
+    }
+    var jam = Math.round(R.reduce(function (a, r) { return a + r[1] * r[2]; }, 0));
+    return { jenis: j, tahap: R, jam: jam, catatan: note.join('; '), jml: j === 'ajang' ? (bkAkronim(it.kegiatan) || jml) : jml };
+  }
   function bkCompute() {
     var d = S.bk, m = d.meta, U = bkUnits(), unmapped = [];
     d.items.forEach(function (it) {
@@ -2108,15 +2185,17 @@
     box.appendChild(h('ul', { class: 'bk-rekom' }, out));
     box.appendChild(h('div', { class: 'hint', text: 'Rekomendasi bersifat indikatif dari pagu dan bobot kegiatan; pastikan dengan kondisi riil (kompleksitas, sasaran, jadwal) sebelum menjadi dasar penataan tim kerja.' }));
   }
+  function bkRincTitle(it) { try { var r = JSON.parse(it.rincian_jam || 'null'); return r ? (BK_JENIS[r.j] || BK_JENIS.manual).label + '\n' + r.t.map(function (x) { return '• ' + x[0] + ': ' + x[1] + ' jam × ' + x[2] + ' ' + x[3]; }).join('\n') : ''; } catch (e) { return ''; } }
   function bkDetail(u) {
     var dash = function (v) { return v === '' || v == null ? '—' : v; };
     openModal([h('h3', { text: u.nama }), h('p', { class: 'hint', text: u.tim + (u.pjNama ? ' · ' + (u.tu ? 'Kasubbag' : 'PJ') + ': ' + u.pjNama : '') }),
       h('div', { class: 'kpis kpis-sm' }, [['Anggota', u.n + (u.ef !== u.n ? ' (' + u.ef + ' efektif)' : '')], ['RO / kegiatan', u.nRO + ' / ' + u.nKeg], ['Pagu', bkMiliar(u.pagu)], ['Indeks', u.indeks == null || u.tu ? '—' : fmt(u.indeks, 2)]].map(function (x) { return h('div', { class: 'kpi' }, h('div', { class: 'k-label', text: x[0] }), h('div', { class: 'k-val', text: x[1] })); })),
       h('h4', { text: 'Program / kegiatan' }),
-      u.items.length ? h('table', { class: 'tbl' }, h('thead', {}, h('tr', {}, ['Kode RO', 'Program', 'Target', 'Pagu', 'Bobot × kegiatan', ''].map(function (c) { return h('th', { text: c }); }))),
+      u.items.length ? h('table', { class: 'tbl' }, h('thead', {}, h('tr', {}, ['Kode RO', 'Program', 'Target', 'Pagu', 'Bobot × kegiatan', 'Jam kerja/tahun', ''].map(function (c) { return h('th', { text: c }); }))),
         h('tbody', {}, u.items.map(function (it) {
           return h('tr', {}, h('td', { class: 'nw', text: it.kode_ro }), h('td', { class: 'wraptxt' }, h('b', { text: it.program || it.ro }), h('div', { class: 'unit-split', text: it.kegiatan })),
             h('td', { class: 'nw', text: it.target ? fmt(bkNum(it.target)) + ' ' + it.satuan : '—' }), h('td', { class: 'num nw', text: bkRp(bkNum(it.pagu)) }), h('td', { class: 'num', text: dash(it.bobot) + ' × ' + dash(it.jml_kegiatan) }),
+            h('td', { class: 'num', title: bkRincTitle(it), text: it.jam_kerja ? fmt(bkNum(it.jam_kerja)) + ' (' + fmt(bkNum(it.jam_kerja) / S.bkA.jamEf, 2) + ' peg.)' : '—' }),
             h('td', {}, S.bk.canEdit ? h('button', { type: 'button', class: 'btn ghost sm', text: 'Ubah', onclick: function () { bkForm(it); } }) : null));
         }))) : h('p', { class: 'muted', text: 'Belum ada kegiatan.' }),
       h('h4', { text: 'Anggota (dari Tim Kerja)' }),
@@ -2184,7 +2263,7 @@
       return h('tr', {}, h('td', { class: 'nw', text: it.kode_ro }), h('td', { class: 'wraptxt' }, h('div', { class: 'unit-split', text: it.ro }), h('b', { text: it.program }), h('div', { class: 'hint', text: it.kegiatan })),
         h('td', { class: 'nw', text: it.target ? fmt(bkNum(it.target)) + ' ' + it.satuan : '—' }), h('td', { class: 'num nw', text: bkRp(bkNum(it.pagu)) }),
         h('td', {}, u ? [h('b', { text: u.nama }), h('div', { class: 'unit-split', text: u.tim })] : h('span', { class: 'st kurang', text: 'Belum dipetakan: ' + (it.pj_file || '—') })),
-        h('td', { class: 'num', text: it.bobot }), h('td', { class: 'num', text: it.jml_kegiatan }), h('td', { class: 'num', text: it.jam_kerja ? fmt(bkNum(it.jam_kerja)) : '—' }),
+        h('td', { class: 'num', text: it.bobot }), h('td', { class: 'num', text: it.jml_kegiatan }), h('td', { class: 'num', title: bkRincTitle(it) }, it.jam_kerja ? [fmt(bkNum(it.jam_kerja)), h('div', { class: 'unit-split', text: it.rincian_jam ? (function () { try { return (BK_JENIS[JSON.parse(it.rincian_jam).j] || BK_JENIS.manual).label; } catch (e) { return ''; } })() : 'manual' })] : '—'),
         h('td', {}, S.bk.canEdit ? h('div', { class: 'row' }, h('button', { type: 'button', class: 'btn ghost sm', text: 'Ubah', onclick: function () { bkForm(it); } }),
           h('button', { type: 'button', class: 'btn ghost sm', text: 'Hapus', onclick: function () { confirmModal('Hapus kegiatan', [h('p', { text: it.kode_ro + ' — ' + (it.program || it.ro) })], 'Hapus', function () { loading(true); withToken('apiDeleteBebanItem', it.id).then(function () { toast('Kegiatan dihapus.'); loadBeban(); }).catch(function (e) { toast(e.message); }).finally(function () { loading(false); }); }); } })) : null));
     }) : h('tr', {}, h('td', { colspan: 9, class: 'muted', text: S.bk.items.length ? 'Tidak ada kegiatan sesuai filter.' : 'Belum ada data. Gunakan "Impor sebaran program".' }))));
@@ -2222,20 +2301,92 @@
   }
   function renderBkAbk(A) {
     renderBkJam(A);
-    var withJam = A.units.filter(function (u) { return u.jam > 0; }).length;
-    $('bkAbkNote').textContent = 'Kebutuhan pegawai = Σ estimasi jam kerja per tahun ÷ ' + fmt(A.jamEf) + ' jam kerja efektif per pegawai per tahun. ' +
-      (withJam ? '' : 'Belum ada estimasi jam kerja — isi kolom "Jam kerja/tahun" pada tiap kegiatan (Daftar program & kegiatan › Ubah).');
+    show($('btnBkEstimasi'), !!S.bk.canEdit && S.bk.items.length > 0);
+    var subs = A.subs, tu = A.tu, wJam = A.units.reduce(function (a, u) { return a + u.jamItems; }, 0), nIt = S.bk.items.length;
+    var totJ = subs.reduce(function (a, u) { return a + u.jam; }, 0), totE = subs.reduce(function (a, u) { return a + u.ef; }, 0);
+    subs.forEach(function (u) { u.pIdeal = totJ ? u.jam / totJ : 0; u.pEks = totE ? u.ef / totE : 0; u.alokasi = u.pIdeal * totE; u.selAlok = u.ef - u.alokasi; });
+    $('bkAbkNote').textContent = 'Kebutuhan pegawai = Σ jam kerja kegiatan ÷ ' + fmt(A.jamEf) + ' jam kerja efektif. Proporsi ideal = porsi jam kerja PJ dari total PJ substansi; alokasi ideal = proporsi ideal × ' + totE + ' pegawai efektif PJ substansi saat ini. ' + wJam + ' dari ' + nIt + ' kegiatan sudah berestimasi jam.';
+    var w = clear($('bkAbkWarn')), totKeb = totJ / A.jamEf;
+    show(w, wJam > 0);
+    if (wJam) append(w, [h('b', { text: 'Cara membaca: ' }), 'jam kerja dihitung dari kegiatan RO (norma waktu × volume). Tugas di luar RO — persuratan, rapat koordinasi, layanan rutin, penugasan pimpinan — belum terhitung, sehingga kebutuhan absolut PJ substansi (' + fmt(totKeb, 1) + ' pegawai) lebih kecil dari pegawai efektif (' + totE + '). Gunakan ',
+      h('b', { text: 'proporsi ideal dan alokasi ideal' }), ' untuk menilai pemerataan antar-PJ. Norma waktu adalah estimasi awal dan perlu divalidasi PJ.']);
     var t = clear($('tblBkAbk'));
-    append(t, h('thead', {}, h('tr', {}, ['Unit', 'Kegiatan berestimasi', 'Σ jam kerja/tahun', 'Kebutuhan pegawai', 'Pegawai efektif', 'Selisih', 'Keterangan'].map(function (c, i) { return h('th', { class: i && i < 6 ? 'num' : '', text: c }); }))));
-    t.appendChild(h('tbody', {}, A.units.map(function (u) {
-      var keb = u.kebutuhan, sel = keb == null ? null : u.ef - keb;
-      var parsial = keb != null && u.jamItems < u.nRO;
-      var ket = keb == null ? 'belum ada estimasi jam' : parsial ? 'Estimasi belum lengkap (' + u.jamItems + '/' + u.nRO + ' kegiatan)' : sel < -0.5 ? 'Kekurangan ±' + fmt(Math.abs(sel), 1) + ' pegawai' : sel > 0.5 ? 'Kelebihan ±' + fmt(sel, 1) + ' pegawai' : 'Sesuai';
-      return h('tr', {}, h('td', {}, h('b', { text: u.nama }), h('div', { class: 'unit-split', text: u.tim })), h('td', { class: 'num', text: u.jamItems + ' / ' + u.nRO }), h('td', { class: 'num', text: u.jam ? fmt(u.jam) : '—' }),
-        h('td', { class: 'num', text: keb == null ? '—' : fmt(keb, 1) }), h('td', { class: 'num', text: u.ef }), h('td', { class: 'num', text: sel == null ? '—' : (sel > 0 ? '+' : '') + fmt(sel, 1) }),
-        h('td', {}, h('span', { class: 'st ' + (keb == null || parsial ? 'muted' : sel < -0.5 ? 'kurang' : sel > 0.5 ? 'lebih' : 'pas'), text: ket })));
-    })));
+    var cols = ['Unit', 'Σ jam/tahun', 'Kebutuhan ABK', 'Pegawai efektif', 'Proporsi ideal', 'Proporsi eksisting', 'Alokasi ideal*', 'Selisih', 'Keterangan'];
+    append(t, h('thead', {}, h('tr', {}, cols.map(function (c, i) { return h('th', { class: (i && i < 8 ? 'num ' : '') + (i ? 'nw' : ''), text: c }); }))));
+    var tb = h('tbody'), pp = function (v) { return pctTxt(v * 100); };
+    subs.slice().sort(function (a, b) { return a.tim.localeCompare(b.tim) || (b.jam - a.jam); }).forEach(function (u) {
+      var parsial = u.jamItems < u.nRO, sel = u.selAlok;
+      var ket = !u.jam ? 'Belum ada estimasi' : parsial ? 'Estimasi ' + u.jamItems + '/' + u.nRO + ' kegiatan' : sel < -0.5 ? '▲ Tambah ±' + fmt(Math.abs(sel), 1) : sel > 0.5 ? '▼ Alihkan ±' + fmt(sel, 1) : 'Proporsional';
+      tb.appendChild(h('tr', { class: 'nom-row', onclick: function () { bkDetail(u); } }, h('td', { class: 'bk-unit' }, h('b', { text: u.nama }), h('div', { class: 'unit-split', text: u.tim })),
+        h('td', { class: 'num', text: u.jam ? fmt(u.jam) : '—' }), h('td', { class: 'num', text: u.jam ? fmt(u.kebutuhan, 1) : '—' }),
+        h('td', { class: 'num', text: u.ef }), h('td', { class: 'num', text: u.jam ? pp(u.pIdeal) : '—' }), h('td', { class: 'num', text: pp(u.pEks) }),
+        h('td', { class: 'num', text: u.jam ? fmt(u.alokasi, 1) : '—' }), h('td', { class: 'num', text: u.jam ? (sel > 0 ? '+' : '') + fmt(sel, 1) : '—' }),
+        h('td', { class: 'nw' }, h('span', { class: 'st ' + (!u.jam || parsial ? 'muted' : sel < -0.5 ? 'kurang' : sel > 0.5 ? 'lebih' : 'pas'), text: ket }))));
+    });
+    tb.appendChild(h('tr', { class: 'tr-total' }, h('td', {}, h('b', { text: 'Total PJ substansi' })),
+      h('td', { class: 'num', text: fmt(totJ) }), h('td', { class: 'num', text: fmt(totKeb, 1) }), h('td', { class: 'num', text: totE }), h('td', { class: 'num', text: '100%' }), h('td', { class: 'num', text: '100%' }), h('td', { class: 'num', text: totE }), h('td'), h('td')));
+    if (tu) {
+      var tk = tu.kebutuhan, ts = tk == null ? null : tu.ef - tk;
+      tb.appendChild(h('tr', { class: 'nom-row', onclick: function () { bkDetail(tu); } }, h('td', { class: 'bk-unit' }, h('b', { text: tu.nama }), h('div', { class: 'unit-split', text: 'Dukungan manajemen — dinilai terpisah' })),
+        h('td', { class: 'num', text: tu.jam ? fmt(tu.jam) : '—' }), h('td', { class: 'num', text: tk == null ? '—' : fmt(tk, 1) }), h('td', { class: 'num', text: tu.ef }),
+        h('td', { class: 'num', text: '—' }), h('td', { class: 'num', text: '—' }), h('td', { class: 'num', text: '—' }), h('td', { class: 'num', text: ts == null ? '—' : (ts > 0 ? '+' : '') + fmt(ts, 1) }),
+        h('td', { class: 'nw' }, h('span', { class: 'st muted', title: 'Persuratan, kepegawaian, protokol, layanan pimpinan, pengemudi, dan pramubakti belum dihitung', text: tk == null ? 'Belum ada estimasi' : 'Non-RO belum dihitung' }))));
+    }
+    t.appendChild(tb);
+    t.appendChild(h('tfoot', {}, h('tr', {}, h('td', { colspan: 9, class: 'hint', text: '* Alokasi ideal = proporsi ideal × jumlah pegawai efektif PJ substansi saat ini (jumlah total tetap, hanya penyebaran yang berubah). Klik baris untuk rincian jam per kegiatan.' }))));
+    renderBkAbkCharts(A, subs);
   }
+  function renderBkAbkCharts(A, subs) {
+    BK_CHARTS.forEach(function (c) { try { c.destroy(); } catch (e) {} }); BK_CHARTS = [];
+    var us = subs.filter(function (u) { return u.jam > 0; }).sort(function (a, b) { return b.jam - a.jam; });
+    ['bkChart4', 'bkChart5'].forEach(function (id) { clear($(id)); });
+    if (!us.length) { $('bkChart4Note').textContent = 'Belum ada estimasi jam kerja.'; return; }
+    $('bkChart4Note').textContent = 'Kebutuhan (ABK) = Σ jam ÷ ' + fmt(A.jamEf) + ' jam; alokasi ideal = proporsi ideal × pegawai efektif saat ini.';
+    var SER = [['Pegawai efektif', '#0069F6'], ['Alokasi ideal', '#E8730C'], ['Kebutuhan ABK (kegiatan RO)', '#9AA3AE']];
+    append(clear($('bkLegend4')), SER.map(function (x) { return h('span', {}, h('i', { class: 'lg-dot', style: 'background:' + x[1] }), ' ' + x[0]); }));
+    var mk = function (boxId, sets, fmtv, aria) {
+      var box = $(boxId); box.style.height = Math.max(240, us.length * (sets.length * 15 + 22) + 70) + 'px';
+      var cv = h('canvas', { role: 'img', 'aria-label': aria }); box.appendChild(cv);
+      var o = baseOpts(true); o.scales.x.ticks.precision = undefined; o.plugins.legend = { display: false }; o.plugins.tooltip.displayColors = true;
+      o.scales.y.ticks.callback = function (v) { var l = String(us[v].nama); return l.length > 44 ? l.slice(0, 43) + '…' : l; };
+      o.plugins.tooltip.callbacks.title = function (it) { return us[it[0].dataIndex].nama; };
+      o.plugins.tooltip.callbacks.label = function (ctx) { return ctx.dataset.label + ': ' + fmtv(ctx.raw); };
+      BK_CHARTS.push(new Chart(cv, { type: 'bar', options: o, plugins: [VALUE_LABELS], data: { labels: us.map(function (u) { return u.nama; }), datasets: sets.map(function (st) {
+        return { label: st[0], data: us.map(st[2]), backgroundColor: st[1], borderRadius: 3, borderSkipped: 'start', maxBarThickness: 13, categoryPercentage: .8, barPercentage: .92, borderColor: '#fff', borderWidth: { top: 1, bottom: 1 } };
+      }) } }));
+    };
+    mk('bkChart4', [[SER[0][0], SER[0][1], function (u) { return u.ef; }], [SER[1][0], SER[1][1], function (u) { return Math.round(u.alokasi * 10) / 10; }], [SER[2][0], SER[2][1], function (u) { return Math.round(u.kebutuhan * 10) / 10; }]],
+      function (v) { return fmt(v, 1) + ' pegawai'; }, 'Pegawai efektif dibandingkan kebutuhan');
+    append(clear($('bkLegend5')), [['Proporsi eksisting (pegawai)', '#0069F6'], ['Proporsi ideal (beban kerja)', '#E8730C']].map(function (x) { return h('span', {}, h('i', { class: 'lg-dot', style: 'background:' + x[1] }), ' ' + x[0]); }));
+    mk('bkChart5', [['Proporsi eksisting', '#0069F6', function (u) { return Math.round(u.pEks * 1000) / 10; }], ['Proporsi ideal', '#E8730C', function (u) { return Math.round(u.pIdeal * 1000) / 10; }]],
+      function (v) { return pctTxt(v); }, 'Proporsi ideal dibandingkan eksisting');
+  }
+  /** Isi rincian jam kerja dengan penaksir (estimasi awal) untuk kegiatan yang belum berestimasi. */
+  $('btnBkEstimasi').addEventListener('click', function () {
+    var items = S.bk.items, timpa = h('input', { type: 'checkbox' }), body = h('div'), btn = h('button', { class: 'btn primary', text: 'Simpan estimasi' }), err = h('div', { class: 'msg err hidden' });
+    var um = {}; S.bkA.units.forEach(function (u) { um[u.key] = u; });
+    var calc = function () {
+      var list = items.filter(function (it) { return timpa.checked || !bkNum(it.jam_kerja); }).map(function (it) { var u = um[it._unit]; return { it: it, u: u, e: bkEstimasi(it, items, !!(u && u.tu)) }; });
+      var tot = list.reduce(function (a, x) { return a + x.e.jam; }, 0);
+      append(clear(body), [h('p', { class: 'hint', text: list.length + ' kegiatan akan diisi · Σ ' + fmt(tot) + ' jam (setara ' + fmt(tot / S.bkA.jamEf, 1) + ' pegawai). Rincian tahapan dapat diubah per kegiatan setelah disimpan (Daftar program & kegiatan › Ubah).' }),
+        h('div', { class: 'tbl-wrap', style: 'max-height:48vh' }, h('table', { class: 'tbl' }, h('thead', {}, h('tr', {}, ['Kode RO', 'Program', 'Penanggung jawab', 'Jenis (templat)', 'Jam/tahun', 'Setara pegawai', 'Catatan'].map(function (c) { return h('th', { text: c }); }))),
+          h('tbody', {}, list.map(function (x) { return h('tr', {}, h('td', { class: 'nw', text: x.it.kode_ro }), h('td', { class: 'wraptxt', text: x.it.program || x.it.ro }), h('td', { class: 'wraptxt', text: x.u ? x.u.nama : '—' }),
+            h('td', { text: BK_JENIS[x.e.jenis].label }), h('td', { class: 'num', text: fmt(x.e.jam) }), h('td', { class: 'num', text: fmt(x.e.jam / S.bkA.jamEf, 2) }), h('td', { class: 'hint', text: x.e.catatan })); }))))]);
+      btn.disabled = !list.length; return list;
+    };
+    timpa.addEventListener('change', calc);
+    btn.addEventListener('click', function () {
+      var list = calc(); if (!list.length) return;
+      loading(true);
+      withToken('apiSaveBebanJamBulk', list.map(function (x) { return { id: x.it.id, rincian_jam: JSON.stringify({ j: x.e.jenis, t: x.e.tahap, c: x.e.catatan }), jml_kegiatan: x.e.jml !== bkNum(x.it.jml_kegiatan) ? String(x.e.jml) : '' }; }))
+        .then(function (r) { closeModal(); toast('Estimasi jam kerja ' + r.jumlah + ' kegiatan tersimpan.'); loadBeban(); }).catch(function (e) { msg(err, e.message, 'err'); }).finally(function () { loading(false); });
+    });
+    openModal([h('h3', { text: 'Isi estimasi jam kerja otomatis' }),
+      h('p', { class: 'hint', text: 'Jam kerja = Σ (norma waktu tahapan × volume). Templat dipilih otomatis dari jenis kegiatan (bantuan pemerintah, bimtek/pembinaan, ajang, layanan administrasi, regulasi, layanan dukungan manajemen) dan volume dari target RO. Norma waktu adalah estimasi awal; validasi dengan PJ masing-masing.' }),
+      h('label', { class: 'opt' }, timpa, ' Timpa juga kegiatan yang sudah memiliki jam kerja'), body, err,
+      h('div', { class: 'row end' }, h('button', { class: 'btn ghost', text: 'Batal', onclick: closeModal }), btn)]);
+    $('modalCard').classList.add('wide', 'xwide'); calc();
+  });
   function renderBkMetode(A) {
     append(clear($('bkMetodeBody')), [h('h3', { style: 'margin-top:0', text: 'Metode perhitungan' }),
       h('ol', {}, [
@@ -2264,17 +2415,52 @@
       jml_kegiatan: inp('jml_kegiatan', { type: 'number', min: 1, max: 200 }), jam_kerja: inp('jam_kerja', { type: 'number', min: 0, placeholder: 'opsional, untuk ABK' }), catatan: inp('catatan', { maxlength: 300 }) };
     var bob = h('select', {}, [[1, '1 — sederhana'], [2, '2 — sedang'], [3, '3 — kompleks (mis. bantuan pemerintah)'], [4, '4 — sangat kompleks'], [5, '5 — luar biasa']].map(function (o) { return h('option', { value: String(o[0]), text: o[1] }); }));
     bob.value = String(x.bobot || bkAutoBobot(x.kegiatan || ''));
+    setTimeout(function () { drawR(); }, 0);
     if (!it) f.jml_kegiatan.value = '1';
     var unit = h('select', {}); bkUnitOptions(unit, x._unit || '', false);
+    var rinc = null; try { rinc = x.rincian_jam ? JSON.parse(x.rincian_jam) : null; } catch (e) { rinc = null; }
+    var rows = rinc ? rinc.t.map(function (r) { return r.slice(); }) : [], jenisSel = h('select', {}, Object.keys(BK_JENIS).map(function (k) { return h('option', { value: k, text: BK_JENIS[k].label }); }));
+    jenisSel.value = rinc ? rinc.j : 'manual';
+    var rTbl = h('table', { class: 'tbl rinc-tbl' }), rTot = h('b');
+    var drawR = function () {
+      clear(rTbl);
+      rTbl.appendChild(h('thead', {}, h('tr', {}, ['Tahapan', 'Norma (jam)', 'Volume', 'Satuan', 'Jam', ''].map(function (c) { return h('th', { text: c }); }))));
+      var tb = h('tbody');
+      rows.forEach(function (r, i) {
+        var cell = function (k, o) { var el = h('input', Object.assign({ value: r[k] }, o)); el.addEventListener('input', function () { r[k] = k === 0 || k === 3 ? el.value : el.value; upd(); }); return el; };
+        var sub = h('td', { class: 'num', text: fmt(bkNum(r[1]) * bkNum(r[2])) });
+        r._sub = sub;
+        tb.appendChild(h('tr', {}, h('td', {}, cell(0, { maxlength: 160 })), h('td', { style: 'width:90px' }, cell(1, { type: 'number', step: '0.05', min: 0 })), h('td', { style: 'width:90px' }, cell(2, { type: 'number', step: '1', min: 0 })),
+          h('td', { style: 'width:110px' }, cell(3, { maxlength: 30 })), sub, h('td', {}, h('button', { type: 'button', class: 'btn ghost sm', text: '×', title: 'Hapus tahapan', onclick: function () { rows.splice(i, 1); drawR(); } }))));
+      });
+      rTbl.appendChild(tb); upd();
+    };
+    var upd = function () {
+      var tot = 0; rows.forEach(function (r) { var v = bkNum(r[1]) * bkNum(r[2]); tot += v; if (r._sub) r._sub.textContent = fmt(v); });
+      rTot.textContent = rows.length ? 'Σ ' + fmt(Math.round(tot)) + ' jam/tahun (setara ' + fmt(tot / (S.bkA ? S.bkA.jamEf : 1250), 2) + ' pegawai)' : 'Belum ada rincian — isi jam kerja langsung atau gunakan templat.';
+      f.jam_kerja.disabled = rows.length > 0; if (rows.length) f.jam_kerja.value = String(Math.round(tot));
+    };
+    var applyTpl = function () {
+      if (jenisSel.value === 'manual') { if (!rows.length) rows.push(['Tahapan', 0, 1, 'kegiatan']); drawR(); return; }
+      var cur = { kode_ro: f.kode_ro.value, ro: f.ro.value, program: f.program.value, kegiatan: f.kegiatan.value, target: f.target.value, satuan: f.satuan.value, pagu: f.pagu.value, jml_kegiatan: f.jml_kegiatan.value };
+      var u = S.bkA.units.filter(function (z) { return z.key === unit.value; })[0], e = bkEstimasi(cur, S.bk.items.map(function (z) { return z.id === x.id ? Object.assign({}, z, cur) : z; }), !!(u && u.tu));
+      if (jenisSel.value !== e.jenis) { var save = bkDetectJenis; bkDetectJenis = function () { return jenisSel.value; }; e = bkEstimasi(cur, S.bk.items, !!(u && u.tu)); bkDetectJenis = save; }
+      rows = e.tahap.map(function (r) { return r.slice(); }); drawR();
+    };
     var err = h('div', { class: 'msg err hidden' }), full = { style: 'grid-column:1/-1' };
     openModal([h('h3', { text: it ? 'Ubah program / kegiatan' : 'Tambah program / kegiatan' }),
       h('div', { class: 'form-2' }, h('label', {}, 'Kode RO', f.kode_ro), h('label', {}, 'Penanggung jawab', unit), h('label', full, 'Rincian output', f.ro), h('label', full, 'Program', f.program),
         h('label', full, 'Uraian kegiatan', f.kegiatan), h('label', {}, 'Target', f.target), h('label', {}, 'Satuan', f.satuan), h('label', full, 'Pagu (Rp)', f.pagu),
         h('label', {}, 'Bobot kompleksitas', bob), h('label', {}, 'Jumlah kegiatan', f.jml_kegiatan), h('label', {}, 'Estimasi jam kerja / tahun', f.jam_kerja), h('label', {}, 'Catatan', f.catatan),
-        x.pj_file ? h('div', { class: 'hint', style: 'grid-column:1/-1', text: 'PJ di file sumber: ' + x.pj_file + (x.tim_file ? ' · ' + x.tim_file : '') }) : null), err,
+        x.pj_file ? h('div', { class: 'hint', style: 'grid-column:1/-1', text: 'PJ di file sumber: ' + x.pj_file + (x.tim_file ? ' · ' + x.tim_file : '') }) : null,
+        h('h4', { style: 'grid-column:1/-1;margin-bottom:0', text: 'Rincian jam kerja (ABK) — norma waktu × volume' }),
+        h('div', { class: 'row', style: 'grid-column:1/-1;gap:8px' }, jenisSel, h('button', { type: 'button', class: 'btn ghost sm', text: 'Isi dari templat', onclick: applyTpl }), h('button', { type: 'button', class: 'btn ghost sm', text: '+ Tahapan', onclick: function () { rows.push(['', 0, 1, 'kegiatan']); drawR(); } }),
+          h('button', { type: 'button', class: 'btn ghost sm', text: 'Kosongkan', onclick: function () { rows = []; drawR(); } })),
+        h('div', { class: 'tbl-wrap', style: 'grid-column:1/-1;max-height:300px' }, rTbl), h('div', { style: 'grid-column:1/-1' }, rTot)), err,
       h('div', { class: 'row end' }, h('button', { class: 'btn ghost', text: 'Batal', onclick: closeModal }), h('button', { class: 'btn primary', text: 'Simpan', onclick: function () {
         var d = { id: x.id || '', tim_file: x.tim_file || '', pj_file: x.pj_file || '', bobot: bob.value };
         Object.keys(f).forEach(function (k) { d[k] = f[k].value; });
+        d.rincian_jam = rows.length ? JSON.stringify({ j: jenisSel.value, t: rows.map(function (r) { return [String(r[0]), bkNum(r[1]), bkNum(r[2]), String(r[3] || '')]; }), c: rinc && rinc.c || '' }) : '';
         var uk = unit.value.split('|'); d.unit_tim = unit.value ? uk[0] : ''; d.unit_sub = unit.value ? uk.slice(1).join('|') : '';
         loading(true);
         withToken('apiSaveBebanItem', d).then(function () { closeModal(); toast('Kegiatan tersimpan.'); loadBeban(); }).catch(function (e) { msg(err, e.message, 'err'); }).finally(function () { loading(false); });
@@ -2383,6 +2569,11 @@
       }));
       var ws2 = XLSX.utils.aoa_to_sheet(aoa); ws2['!cols'] = [{ wch: 10 }, { wch: 40 }, { wch: 8 }, { wch: 10 }, { wch: 16 }, { wch: 22 }, { wch: 40 }, { wch: 40 }, { wch: 60 }, { wch: 7 }, { wch: 9 }, { wch: 10 }, { wch: 20 }];
       XLSX.utils.book_append_sheet(wb, ws2, 'Program dan Kegiatan');
+      var ra = [['Kode RO', 'Program', 'Penanggung jawab', 'Jenis', 'Tahapan', 'Norma waktu (jam)', 'Volume', 'Satuan', 'Jam kerja']];
+      S.bk.items.forEach(function (it) { var u = um[it._unit], r = null; try { r = JSON.parse(it.rincian_jam || 'null'); } catch (e) { r = null; }
+        if (r) r.t.forEach(function (x) { ra.push([it.kode_ro, it.program || it.ro, u ? u.nama : it.pj_file, (BK_JENIS[r.j] || BK_JENIS.manual).label, x[0], x[1], x[2], x[3], Math.round(x[1] * x[2] * 100) / 100]); });
+        else if (it.jam_kerja) ra.push([it.kode_ro, it.program || it.ro, u ? u.nama : it.pj_file, 'Manual', '(tanpa rincian)', '', '', '', bkNum(it.jam_kerja)]); });
+      if (ra.length > 1) { var ws4 = XLSX.utils.aoa_to_sheet(ra); ws4['!cols'] = [{ wch: 10 }, { wch: 40 }, { wch: 36 }, { wch: 26 }, { wch: 50 }, { wch: 10 }, { wch: 9 }, { wch: 14 }, { wch: 10 }]; XLSX.utils.book_append_sheet(wb, ws4, 'Rincian Jam Kerja ABK'); }
       var k = A.jamKal;
       if (k) {
         var ja = [['Perhitungan jam kerja efektif tahun ' + k.tahun], ['Dasar: ' + k.kal.dasar], [], ['Uraian', 'Nilai', 'Satuan'], ['Jumlah hari dalam setahun', k.hari, 'hari'], ['Sabtu dan Minggu', -k.weekend, 'hari'], ['Hari Senin–Jumat', k.senJum, 'hari'],

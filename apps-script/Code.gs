@@ -104,6 +104,7 @@ var API_FUNCS = {
   apiGetBebanKerja: function (a) { return apiGetBebanKerja(a[0]); },
   apiSaveBebanItem: function (a) { return apiSaveBebanItem(a[0], a[1]); },
   apiDeleteBebanItem: function (a) { return apiDeleteBebanItem(a[0], a[1]); },
+  apiSaveBebanJamBulk: function (a) { return apiSaveBebanJamBulk(a[0], a[1]); },
   apiSaveBebanMeta: function (a) { return apiSaveBebanMeta(a[0], a[1]); },
   apiReplaceBebanKerja: function (a) { return apiReplaceBebanKerja(a[0], a[1], a[2]); },
   apiGetLayanan: function (a) { return apiGetLayanan(a[0]); },
@@ -2119,14 +2120,15 @@ function fmtDateTime_(d) { d = new Date(d); return isNaN(d) ? '' : fmtDate_(d) +
  * Anggota tiap PJ diambil dari TIM_KERJA yang tersinkron dengan data nominatif. Analisis dihitung di peramban. */
 var BEBAN_SHEET = 'BEBAN_KERJA', BEBAN_META_SHEET = 'BEBAN_KERJA_META', BEBAN_ARSIP_SHEET = 'BEBAN_KERJA_ARSIP';
 var BEBAN_FIELDS = ['id', 'kode_ro', 'ro', 'target', 'satuan', 'pagu', 'tim_file', 'pj_file', 'program', 'kegiatan', 'unit_tim', 'unit_sub',
-  'bobot', 'jml_kegiatan', 'jam_kerja', 'catatan', 'urut', 'diubah_oleh', 'waktu'];
+  'bobot', 'jml_kegiatan', 'jam_kerja', 'catatan', 'urut', 'diubah_oleh', 'waktu', 'rincian_jam'];
 var BEBAN_META_KEYS = ['dasar', 'tahun', 'w_pagu', 'w_keg', 'jam_efektif', 'batas_tinggi', 'batas_rendah', 'jam_mode', 'tahun_kal', 'jam_hari', 'allowance', 'cuti_lain'];
 var BEBAN_META_DEF = { dasar: '', tahun: '', w_pagu: '50', w_keg: '50', jam_efektif: '1250', batas_tinggi: '1.2', batas_rendah: '0.8',
   jam_mode: 'kalender', tahun_kal: '2026', jam_hari: '7.5', allowance: '30', cuti_lain: '0' };
 
 function bebanSheet_() {
   var sh = ensureSheet_(db_(), BEBAN_SHEET, BEBAN_FIELDS);
-  sh.getRange('A:S').setNumberFormat('@');
+  if (String(sh.getRange(1, 20).getValue()) !== 'rincian_jam') sh.getRange(1, 20).setValue('rincian_jam'); // kolom baru pada lembar lama
+  sh.getRange('A:T').setNumberFormat('@');
   return sh;
 }
 function getBebanRows_() {
@@ -2178,13 +2180,34 @@ function cleanBebanItem_(d) {
   var o = { kode_ro: str('kode_ro', 30), ro: str('ro', 300), target: num('target', 0, 1e9, ''), satuan: str('satuan', 40), pagu: num('pagu', 0, 1e14, '0'),
     tim_file: str('tim_file', 120), pj_file: str('pj_file', 200), program: str('program', 400), kegiatan: str('kegiatan', 1500),
     unit_tim: str('unit_tim', 120), unit_sub: str('unit_sub', 160), bobot: num('bobot', 1, 5, '2'), jml_kegiatan: num('jml_kegiatan', 1, 200, '1'),
-    jam_kerja: num('jam_kerja', 0, 1e6, ''), catatan: str('catatan', 300) };
+    jam_kerja: num('jam_kerja', 0, 1e6, ''), catatan: str('catatan', 300), rincian_jam: '' };
   if (!o.ro && !o.program) throw userErr_('Rincian output atau program wajib diisi.');
+  var rj = cleanRincianJam_(d.rincian_jam);
+  if (rj) { o.rincian_jam = rj.json; o.jam_kerja = String(rj.jam); }
   return o;
+}
+/** Rincian jam kerja ABK: {j: jenis, t: [[tahapan, norma jam, volume, satuan], ...]}; jam kerja = Σ norma × volume. */
+function cleanRincianJam_(v) {
+  if (v == null || v === '') return null;
+  var o; try { o = typeof v === 'string' ? JSON.parse(v) : v; } catch (e) { throw userErr_('Rincian jam kerja tidak valid.'); }
+  if (!o || !Array.isArray(o.t)) throw userErr_('Rincian jam kerja tidak valid.');
+  if (o.t.length > 40) throw userErr_('Rincian jam kerja maksimal 40 tahapan.');
+  var jenis = String(o.j || 'manual').replace(/[^a-z]/g, '').slice(0, 12), jam = 0;
+  var t = o.t.map(function (r) {
+    var nama = String(r[0] == null ? '' : r[0]).replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 160), norma = Number(r[1]), vol = Number(r[2]), sat = String(r[3] == null ? '' : r[3]).trim().slice(0, 30);
+    if (!nama) throw userErr_('Nama tahapan wajib diisi.');
+    if (!isFinite(norma) || norma < 0 || norma > 10000 || !isFinite(vol) || vol < 0 || vol > 1e6) throw userErr_('Norma waktu/volume tahapan "' + nama.slice(0, 40) + '" tidak valid.');
+    norma = Math.round(norma * 100) / 100; vol = Math.round(vol * 100) / 100; jam += norma * vol;
+    return [nama, norma, vol, sat];
+  }).filter(function (r) { return r[0]; });
+  if (!t.length) return null;
+  var json = JSON.stringify({ j: jenis, t: t, c: String(o.c || '').slice(0, 300) });
+  if (json.length > 45000) throw userErr_('Rincian jam kerja terlalu panjang.');
+  return { json: json, jam: Math.round(jam) };
 }
 function bebanRowArr_(id, o, urut, user) {
   return [id, o.kode_ro, o.ro, o.target, o.satuan, o.pagu, o.tim_file, o.pj_file, o.program, o.kegiatan, o.unit_tim, o.unit_sub,
-    o.bobot, o.jml_kegiatan, o.jam_kerja, o.catatan, String(urut), user, new Date()];
+    o.bobot, o.jml_kegiatan, o.jam_kerja, o.catatan, String(urut), user, new Date(), o.rincian_jam || ''];
 }
 function apiGetBebanKerja(token) {
   return guard_(token, ROLES, function (s) {
@@ -2206,6 +2229,25 @@ function apiSaveBebanItem(token, d) {
     } finally { lock.releaseLock(); }
     audit_(s.u, id ? 'UBAH_BEBAN_KERJA' : 'TAMBAH_BEBAN_KERJA', (o.kode_ro || '') + ' → ' + (o.unit_sub || o.unit_tim || 'belum dipetakan'));
     return true;
+  });
+}
+/** Simpan rincian jam kerja ABK banyak kegiatan sekaligus (estimasi otomatis). */
+function apiSaveBebanJamBulk(token, list) {
+  return guard_(token, PETA_EDITORS, function (s) {
+    if (!Array.isArray(list) || !list.length || list.length > 500) throw userErr_('Data jam kerja tidak valid.');
+    var n = 0, lock = LockService.getScriptLock(); lock.waitLock(30000);
+    try {
+      var sh = bebanSheet_(), rows = getBebanRows_(), by = {}; rows.forEach(function (r) { by[r.id] = r; });
+      list.forEach(function (d) {
+        var old = by[String(d.id || '')]; if (!old) return;
+        var x = {}; BEBAN_FIELDS.forEach(function (f) { x[f] = old[f]; });
+        x.rincian_jam = d.rincian_jam; if (d.jml_kegiatan) x.jml_kegiatan = d.jml_kegiatan;
+        var o = cleanBebanItem_(x);
+        sh.getRange(old._row, 1, 1, BEBAN_FIELDS.length).setValues([bebanRowArr_(old.id, o, old.urut, s.u)]); n++;
+      });
+    } finally { lock.releaseLock(); }
+    audit_(s.u, 'ESTIMASI_JAM_BEBAN_KERJA', n + ' kegiatan');
+    return { jumlah: n };
   });
 }
 function apiDeleteBebanItem(token, id) {

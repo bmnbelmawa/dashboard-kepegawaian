@@ -291,9 +291,13 @@
         <div id="bkAbk" class="hidden">
           <div class="card" id="bkJamCard"></div>
           <div class="card">
-            <div class="card-h"><div><h3 style="margin:0">Analisis beban kerja (ABK) — kebutuhan pegawai</h3><div class="hint" id="bkAbkNote"></div></div></div>
-            <div class="tbl-wrap"><table class="tbl" id="tblBkAbk"></table></div>
+            <div class="card-h"><div><h3 style="margin:0">Analisis beban kerja (ABK) — kebutuhan dan proporsi ideal pegawai</h3><div class="hint" id="bkAbkNote"></div></div>
+              <div class="row"><button class="btn primary sm hidden" id="btnBkEstimasi" type="button">Isi estimasi jam kerja otomatis</button></div></div>
+            <div class="msg warn hidden" id="bkAbkWarn"></div>
+            <div class="tbl-wrap"><table class="tbl bk-tbl" id="tblBkAbk"></table></div>
           </div>
+          <div class="card"><h3 style="margin-top:0">Pegawai efektif dibandingkan kebutuhan</h3><div class="hint" id="bkChart4Note"></div><div class="legend-row" id="bkLegend4"></div><div class="chart-box" id="bkChart4"></div></div>
+          <div class="card"><h3 style="margin-top:0">Proporsi ideal dibandingkan proporsi eksisting</h3><div class="hint">Porsi beban kerja (Σ jam kerja) tiap PJ dibandingkan porsi pegawai efektifnya, di antara PJ substansi</div><div class="legend-row" id="bkLegend5"></div><div class="chart-box" id="bkChart5"></div></div>
         </div>
         <div id="bkMetode" class="hidden">
           <div class="card bk-metode" id="bkMetodeBody"></div>
