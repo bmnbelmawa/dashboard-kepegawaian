@@ -3152,15 +3152,29 @@
     line(W / 2, dy + dh, W / 2, busY);
     line(colX(0) + COLW / 2, busY, colX(n - 1) + COLW / 2, busY);
     var maxY = 0;
+    // pejabat administrator (Kepala Subdirektorat) berada satu tingkat di atas tim kerja & ketua tim
+    var isAtas = function (k) { return k.peran === 'Kepala Subdirektorat'; };
+    var BAND = tims.some(function (t) { return t.kepala.some(isAtas); }) ? 70 : 0;
     tims.forEach(function (t, i) {
       var x = colX(i), y = busY + 18, cx = x + COLW / 2;
-      line(cx, busY, cx, y);
+      var atas = t.kepala.filter(isAtas);
+      if (atas.length) {
+        line(cx, busY, cx, y);
+        atas.forEach(function (k) {
+          var bw = COLW - 20, bx = x + 10;
+          g.appendChild(sv('rect', { x: bx, y: y, width: bw, height: 50, rx: 9, fill: '#0F0F0F' }));
+          T(cx, y + 15, k.peran.toUpperCase() + ' ' + t.nama.replace(/^(Tim Kerja|Subbagian)\s+/i, '').toUpperCase(), { anchor: 'middle', size: 9.5, bold: true, fill: '#ffffff' });
+          T(cx, y + 30, k.lowong ? 'Belum ditetapkan' : cut(k.nama, 44), { anchor: 'middle', size: 11.5, bold: true, fill: '#F9DA00' });
+          T(cx, y + 43, cut(k.lowong ? (k.jabatan || 'Jabatan lowong') : [k.jabatan, k.gol].filter(Boolean).join(' · '), 56), { anchor: 'middle', size: 9, fill: '#d0d0d0' });
+        });
+        line(cx, y + 50, cx, y + BAND); y += BAND;
+      } else { line(cx, busY, cx, y + BAND); y += BAND; }
       // kepala tim
       g.appendChild(sv('rect', { x: x, y: y, width: COLW, height: 46, rx: 9, fill: '#0F0F0F' }));
       T(cx, y + 19, cut(t.nama.toUpperCase(), 40), { anchor: 'middle', size: 11.5, bold: true, fill: '#ffffff' });
       T(cx, y + 35, timCountText(t.rows), { anchor: 'middle', size: 10, fill: '#F9DA00' });
       y += 46;
-      t.kepala.forEach(function (k) {
+      t.kepala.filter(function (k) { return !isAtas(k); }).forEach(function (k) {
         line(cx, y, cx, y + 10); y += 10;
         var rc = { x: x + 14, y: y, width: COLW - 28, height: 46, rx: 8, fill: k.lowong ? '#FFFBEF' : '#FFF1C7', stroke: k.lowong ? '#C9B87A' : '#E6D9A8' };
         if (k.lowong) rc['stroke-dasharray'] = '5 4';
