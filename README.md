@@ -72,6 +72,8 @@ Menu **Layanan Kepegawaian** (ADMIN & PENGELOLA) memiliki submenu: *Data pegawai
 
 Submenu **Daftar Nominatif** (ADMIN & PENGELOLA) menampilkan seluruh pegawai ASN dari data impor yang digabung dengan hasil pemutakhiran (nilai hasil pemutakhiran diberi tanda titik biru). Filter status, kedudukan, jenis jabatan, golongan, dan tindak lanjut (KGB, KP, Satyalancana, pensiun, tugas belajar, usulan aktif, data belum lengkap); kolom dapat dipilih per kelompok. Klik pegawai untuk membuka **kartu pegawai**: semua bagian data dengan tombol *Mutakhirkan* per bagian, *Usulkan* KGB/KP/Satyalancana/pensiun, pengaturan tugas belajar, tinjau konflik data impor, dan riwayat usulan. Semua tab memakai data yang sama, sehingga pemutakhiran di satu tab langsung berlaku di tab lain.
 
+**Cetak nominatif per kelompok** (Daftar Nominatif): PDF atau Excel, dikelompokkan per status kepegawaian (PNS, PPPK, alih daya), per jenis jabatan (struktural, fungsional, pelaksana), atau kombinasi keduanya; dengan rekapitulasi L/P dan pilihan urutan.
+
 ## Tugas Belajar
 
 Tab **Tugas Belajar** (ADMIN & PENGELOLA) untuk pemantauan dan pemutakhiran pegawai tugas belajar dengan dua kategori — *meninggalkan tugas* dan *tidak meninggalkan tugas* — beserta jenjang, program studi, perguruan tinggi, dalam/luar negeri, sumber biaya, jangka waktu, dan SK. Ringkasan per kategori, pengingat masa tubel berakhir ≤ 3 bulan / sudah lewat, tombol *Aktif kembali* (riwayat tetap tercatat), ekspor Excel dan cetak PDF.

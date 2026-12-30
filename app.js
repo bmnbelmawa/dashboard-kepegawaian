@@ -1802,6 +1802,118 @@
       } }))]);
   });
 
+  /* ---------- Cetak nominatif per kelompok: status (PNS/PPPK/alih daya) dan jenis jabatan (struktural/fungsional/pelaksana) ---------- */
+  var NC_STATUS = [['PNS', 'PNS'], ['PPPK', 'PPPK'], ['AD', 'Alih daya']], NC_JENIS = [['Struktural', 'Struktural'], ['Fungsional', 'Fungsional'], ['Pelaksana', 'Pelaksana']];
+  function ncStatus(r) { return r._ad ? 'AD' : r.status === 'PPPK' ? 'PPPK' : 'PNS'; }
+  function ncJenis(r) { if (r._ad) return ''; var j = r.jenis_jabatan || ''; return /JPT|Administrator|Pengawas|Struktural/.test(j) ? 'Struktural' : j === 'Fungsional' ? 'Fungsional' : 'Pelaksana'; }
+  function ncStrukRank(r) { var j = r.jenis_jabatan || ''; return j === 'JPT' ? 0 : j === 'Administrator' ? 1 : j === 'Pengawas' ? 2 : 3; }
+  function ncPegawai() {
+    var asn = S.lay.rows.slice(), ad = (S.lay.nonAsn || []).map(function (x) { return Object.assign({ _ad: true, status: 'Alih daya', nip: '', golongan: '', kelas_jabatan: '' }, x); });
+    return asn.concat(ad);
+  }
+  $('btnNomCetak').addEventListener('click', function () {
+    if (!S.lay) return toast('Data belum dimuat.');
+    var all = ncPegawai();
+    var radio = function (name, val, text, checked) { return h('label', { class: 'opt' }, h('input', { type: 'radio', name: name, value: val, checked: checked || null }), ' ' + text); };
+    var cbx = function (name, val, text) { return h('label', { class: 'opt' }, h('input', { type: 'checkbox', name: name, value: val, checked: true }), ' ' + text); };
+    var val = function (name) { var x = document.querySelector('#modalCard input[name="' + name + '"]:checked'); return x ? x.value : ''; };
+    var vals = function (name) { return [].map.call(document.querySelectorAll('#modalCard input[name="' + name + '"]:checked'), function (x) { return x.value; }); };
+    var cnt = function (f) { return all.filter(f).length; };
+    var info = h('p', { class: 'hint' }), err = h('div', { class: 'msg err hidden' });
+    var upd = function () { var L = ncSelect(all, vals('ncSt'), vals('ncJn')); info.textContent = L.length + ' pegawai akan dicetak dalam ' + ncGroups(L, val('ncBy')).length + ' kelompok.'; };
+    openModal([h('h3', { text: 'Cetak nominatif pegawai per kelompok' }),
+      h('p', { class: 'hint', text: 'Mencakup seluruh pegawai aktif (tidak termasuk purna tugas), tidak terpengaruh filter di tabel. Data mengikuti hasil pemutakhiran terakhir.' }),
+      h('h4', { text: 'Kelompokkan berdasarkan' }),
+      h('div', { class: 'opt-col' }, radio('ncBy', 'status', 'Status kepegawaian — PNS, PPPK, alih daya', true), radio('ncBy', 'jenis', 'Jenis jabatan — struktural, fungsional, pelaksana (alih daya terpisah)'), radio('ncBy', 'both', 'Status × jenis jabatan — mis. PNS struktural, PNS fungsional, PPPK pelaksana, …')),
+      h('h4', { text: 'Status yang dicetak' }),
+      h('div', { class: 'opt-col row' }, NC_STATUS.map(function (x) { return cbx('ncSt', x[0], x[1] + ' (' + cnt(function (r) { return ncStatus(r) === x[0]; }) + ')'); })),
+      h('h4', { text: 'Jenis jabatan yang dicetak (ASN)' }),
+      h('div', { class: 'opt-col row' }, NC_JENIS.map(function (x) { return cbx('ncJn', x[0], x[1] + ' (' + cnt(function (r) { return ncJenis(r) === x[0]; }) + ')'); })),
+      h('h4', { text: 'Urutan dalam kelompok' }),
+      h('div', { class: 'opt-col row' }, radio('ncSort', 'kelas', 'Kelas jabatan tertinggi', true), radio('ncSort', 'gol', 'Golongan tertinggi'), radio('ncSort', 'nama', 'Nama (A–Z)')),
+      h('h4', { text: 'Format' }),
+      h('div', { class: 'opt-col row' }, radio('ncFmt', 'pdf', 'PDF (A4 mendatar)', true), radio('ncFmt', 'xlsx', 'Excel (rekap + satu lembar per kelompok)')),
+      info, err,
+      h('div', { class: 'row end' }, h('button', { class: 'btn ghost', text: 'Batal', onclick: closeModal }), h('button', { class: 'btn primary', text: 'Cetak', onclick: function () {
+        var L = ncSelect(all, vals('ncSt'), vals('ncJn')); if (!L.length) return msg(err, 'Tidak ada pegawai pada pilihan ini.', 'err');
+        var by = val('ncBy') || 'status', G = ncGroups(L, by), so = val('ncSort'), fm = val('ncFmt') || 'pdf';
+        G.forEach(function (g) { g.rows.sort(ncSorter(so)); });
+        closeModal(); ncCetak(G, L.length, by, fm);
+      } }))]);
+    $('modalCard').classList.add('wide');
+    document.querySelectorAll('#modalCard input').forEach(function (x) { x.addEventListener('change', upd); }); upd();
+  });
+  function ncSelect(all, st, jn) { return all.filter(function (r) { return st.indexOf(ncStatus(r)) >= 0 && (r._ad || jn.indexOf(ncJenis(r)) >= 0); }); }
+  function ncGroups(L, by) {
+    var defs = [];
+    if (by === 'status') defs = NC_STATUS.map(function (s) { return { key: s[0], label: s[1], f: function (r) { return ncStatus(r) === s[0]; } }; });
+    else if (by === 'jenis') defs = NC_JENIS.map(function (j) { return { key: j[0], label: 'Jabatan ' + j[1], f: function (r) { return !r._ad && ncJenis(r) === j[0]; } }; }).concat([{ key: 'AD', label: 'Alih daya', f: function (r) { return r._ad; } }]);
+    else NC_STATUS.forEach(function (s) {
+      if (s[0] === 'AD') defs.push({ key: 'AD', label: 'Alih daya', f: function (r) { return r._ad; } });
+      else NC_JENIS.forEach(function (j) { defs.push({ key: s[0] + '-' + j[0], label: s[1] + ' — jabatan ' + j[1].toLowerCase(), f: function (r) { return ncStatus(r) === s[0] && ncJenis(r) === j[0]; } }); });
+    });
+    return defs.map(function (d) { return { key: d.key, label: d.label, rows: L.filter(d.f) }; }).filter(function (g) { return g.rows.length; });
+  }
+  function ncSorter(so) {
+    return function (a, b) {
+      if (so === 'nama') return a.nama.localeCompare(b.nama);
+      var s0 = ncStrukRank(a) - ncStrukRank(b); if (s0) return s0;
+      if (so === 'gol') return NOM_GOLS.indexOf(b.golongan) - NOM_GOLS.indexOf(a.golongan) || (Number(b.kelas_jabatan) || 0) - (Number(a.kelas_jabatan) || 0) || a.nama.localeCompare(b.nama);
+      return (Number(b.kelas_jabatan) || 0) - (Number(a.kelas_jabatan) || 0) || NOM_GOLS.indexOf(b.golongan) - NOM_GOLS.indexOf(a.golongan) || a.nama.localeCompare(b.nama);
+    };
+  }
+  var NC_COLS_ASN = [['Nama', function (r) { return r.nama; }], ['NIP / NI PPPK', function (r) { return r.nip; }], ['L/P', function (r) { return r.jk; }], ['Gol.', function (r) { return r.golongan; }],
+    ['Jabatan', function (r) { return r.jabatan; }], ['Kelas', function (r) { return r.kelas_jabatan; }], ['Pendidikan', function (r) { return [r.pendidikan, r.jurusan].filter(Boolean).join(' – '); }],
+    ['TMT jabatan', function (r) { return r.tmt_jabatan || ''; }], ['Kedudukan', function (r) { return r.kedBase && r.kedBase !== 'Aktif' ? r.kedBase : 'Aktif'; }]];
+  var NC_COLS_AD = [['Nama', function (r) { return r.nama; }], ['L/P', function (r) { return r.jk; }], ['Jabatan / posisi', function (r) { return r.jabatan; }],
+    ['Pendidikan', function (r) { return [r.pendidikan, r.jurusan].filter(Boolean).join(' – '); }], ['Unit', function (r) { return r.unit || ''; }]];
+  function ncCols(g) { return g.key === 'AD' ? NC_COLS_AD : NC_COLS_ASN; }
+  function ncRekap(G, tot) {
+    return [['Kelompok', 'Laki-laki', 'Perempuan', 'Jumlah', 'Persentase']].concat(G.map(function (g) {
+      var l = g.rows.filter(function (r) { return /^l/i.test(r.jk); }).length, p = g.rows.filter(function (r) { return /^p/i.test(r.jk); }).length;
+      return [g.label, l, p, g.rows.length, pctTxt(pct(g.rows.length, tot))];
+    })).concat([['Jumlah', G.reduce(function (a, g) { return a + g.rows.filter(function (r) { return /^l/i.test(r.jk); }).length; }, 0), G.reduce(function (a, g) { return a + g.rows.filter(function (r) { return /^p/i.test(r.jk); }).length; }, 0), tot, '100%']]);
+  }
+  function ncCetak(G, tot, by, fm) {
+    var byTxt = by === 'status' ? 'status kepegawaian' : by === 'jenis' ? 'jenis jabatan' : 'status kepegawaian dan jenis jabatan';
+    var judul = 'Daftar Nominatif Pegawai per ' + byTxt.charAt(0).toUpperCase() + byTxt.slice(1);
+    var by_ = (S.user && (S.user.nama || S.user.username)) || '', at = new Date().toLocaleString('id-ID', { dateStyle: 'long', timeStyle: 'short' });
+    loading(true);
+    withToken('apiLogReport', fm, { names: true, filter: 'Nominatif per ' + byTxt + ' · ' + tot + ' pegawai' }).then(function () {
+      if (fm === 'xlsx') return ensureXlsx().then(function () {
+        var wb = XLSX.utils.book_new(), rk = XLSX.utils.aoa_to_sheet([[judul], [(S.meta && S.meta.satker) || ''], ['Data per ' + (S.lay.asOf || '') + ' · dicetak ' + at], []].concat(ncRekap(G, tot)));
+        rk['!cols'] = [{ wch: 44 }, { wch: 11 }, { wch: 11 }, { wch: 9 }, { wch: 11 }]; XLSX.utils.book_append_sheet(wb, rk, 'Rekap');
+        var used = {};
+        G.forEach(function (g) {
+          var C = ncCols(g), aoa = [[g.label + ' (' + g.rows.length + ' pegawai)'], ['No'].concat(C.map(function (c) { return c[0]; }))].concat(g.rows.map(function (r, i) { return [i + 1].concat(C.map(function (c) { return c[1](r) || ''; })); }));
+          var ws = XLSX.utils.aoa_to_sheet(aoa); ws['!cols'] = [{ wch: 5 }].concat(C.map(function (c) { return { wch: /Nama|Jabatan/.test(c[0]) ? 38 : /Pendidikan|Unit/.test(c[0]) ? 26 : 14 }; }));
+          var nm = g.label.replace(/[\\\/\?\*\[\]:]/g, ' ').replace(/ — /, ' ').slice(0, 31), k = nm, n = 2; while (used[k]) k = nm.slice(0, 28) + ' ' + n++; used[k] = 1;
+          XLSX.utils.book_append_sheet(wb, ws, k);
+        });
+        XLSX.writeFile(wb, 'Nominatif_per_' + (by === 'both' ? 'Status_Jenis' : by === 'status' ? 'Status' : 'Jenis_Jabatan') + '_' + dateTag() + '.xlsx'); toast('Nominatif diunduh.');
+      });
+      var area = clear($('printArea'));
+      var wrap = h('div', { class: 'rp rp-land rp-nom' }, h('div', { class: 'rp-head' },
+        h('div', {}, h('div', { class: 'rp-title', text: judul }), h('div', { class: 'rp-sub', text: (S.meta && S.meta.satker) || '' }), h('div', { class: 'rp-sub', text: tot + ' pegawai · data per ' + (S.lay.asOf || '') })),
+        h('div', { class: 'rp-meta' }, h('div', { class: 'rp-conf', text: 'RAHASIA' }), h('div', { text: 'Dicetak oleh ' + by_ }), h('div', { text: at }))));
+      var rk = ncRekap(G, tot);
+      wrap.appendChild(h('h2', { text: 'Rekapitulasi' }));
+      wrap.appendChild(h('table', { class: 'rp-rekap' }, h('thead', {}, h('tr', {}, rk[0].map(function (c) { return h('th', { text: c }); }))),
+        h('tbody', {}, rk.slice(1).map(function (r, i) { return h('tr', { class: i === rk.length - 2 ? 'tot' : '' }, r.map(function (c, j) { return h('td', { class: j ? 'num' : '', text: String(c) }); })); }))));
+      G.forEach(function (g) {
+        var C = ncCols(g);
+        wrap.appendChild(h('h2', { class: 'pb', text: g.label + ' (' + g.rows.length + ' pegawai)' }));
+        wrap.appendChild(h('table', {}, h('thead', {}, h('tr', {}, ['No'].concat(C.map(function (c) { return c[0]; })).map(function (x) { return h('th', { text: x }); }))),
+          h('tbody', {}, g.rows.map(function (r, i) { return h('tr', {}, [h('td', { class: 'num', text: String(i + 1) })].concat(C.map(function (c) { return h('td', { class: /NIP|TMT|Gol|Kelas|L\/P/.test(c[0]) ? 'nw' : '', text: c[1](r) || '' }); }))); }))));
+      });
+      wrap.appendChild(h('div', { class: 'rp-foot', text: 'RAHASIA — dokumen kepegawaian internal. Dicetak oleh ' + by_ + ', ' + at + '.' }));
+      area.appendChild(wrap);
+      document.body.classList.add('printing');
+      var done = function () { document.body.classList.remove('printing'); clear($('printArea')); window.removeEventListener('afterprint', done); };
+      window.addEventListener('afterprint', done); setTimeout(function () { window.print(); }, 150);
+    }).catch(function (e) { toast(e.message); }).finally(function () { loading(false); });
+  }
+
   /* ===================== TUGAS BELAJAR ===================== */
   var TUBEL_KAT = ['Meninggalkan tugas', 'Tidak meninggalkan tugas'];
   var TUBEL_JEN = ['D3', 'D4', 'S1', 'S2', 'S3', 'Profesi', 'Spesialis'];

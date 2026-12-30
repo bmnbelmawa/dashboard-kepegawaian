@@ -969,7 +969,12 @@ function apiGetLayanan(token) {
     recs.forEach(function (r) { var n = intiJabatan_(r.jabatan); if (n && !jl[n]) jl[n] = r.kelas_jabatan || ''; });
     var petaSet = {}; PETA_UNITS.forEach(function (u) { u.rows.forEach(function (row) { petaSet[row[0]] = 1; }); });
     var jabatanList = Object.keys(jl).sort().map(function (n) { return { nama: n, kelas: petaSet[n] ? String(jl[n] || '') : '', peta: !!petaSet[n] }; });
-    return { rows: rows, ultah: ultah, today: isoDate_(now), jabatanList: jabatanList, usulan: getUsulan_(mask), periodeKp: fmtDate_(periode), statusList: USULAN_STATUS, asOf: fmtDate_(now) };
+    // Tenaga alih daya / non-ASN aktif (untuk cetak nominatif per status); tanpa NIK/kontak
+    var nonAsn = all.filter(function (r) { return !r._purna && recs.indexOf(r) < 0 && r.nama; }).map(function (r) {
+      return { nama: r.nama, jabatan: jabFull_(r) || r.jabatan || '', pendidikan: r.pendidikan === UNKNOWN ? '' : (r.pendidikan || ''), jurusan: r.jurusan || '', jk: r.jk || '',
+        unit: r.unit_kerja && r.unit_kerja !== UNKNOWN ? tidyJab_(r.unit_kerja) : '', tgl_lahir: r.tgl_lahir || '' };
+    });
+    return { rows: rows, nonAsn: nonAsn, ultah: ultah, today: isoDate_(now), jabatanList: jabatanList, usulan: getUsulan_(mask), periodeKp: fmtDate_(periode), statusList: USULAN_STATUS, asOf: fmtDate_(now) };
   });
 }
 
