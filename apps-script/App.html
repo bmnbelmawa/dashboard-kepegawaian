@@ -3063,7 +3063,8 @@
     })
       .catch(function (e) { toast(e.message); }).finally(function () { loading(false); });
   }
-  function timGroups(rows) {
+  var TIM_KEPALA_URUT = { 'Kepala Subdirektorat': 0, 'Kepala Subbagian': 0, 'Ketua Tim Kerja': 1 };
+  function timGroups(rows, lowong) {
     var tims = [], tm = {};
     rows.forEach(function (r) {
       var t = tm[r.tim]; if (!t) { t = tm[r.tim] = { nama: r.tim, kepala: [], subs: [], sm: {}, rows: [] }; tims.push(t); }
@@ -3071,6 +3072,14 @@
       if (!r.sub) { t.kepala.push(r); return; }
       var sb = t.sm[r.sub]; if (!sb) { sb = t.sm[r.sub] = { nama: r.sub, pj: [], rows: [], all: [] }; t.subs.push(sb); }
       sb.all.push(r); (r.peran === 'Penanggung Jawab' ? sb.pj : sb.rows).push(r);
+    });
+    // jabatan ketua/kepala yang masih lowong ditempatkan di bawah pimpinan tim
+    (lowong || []).forEach(function (r) { var t = tm[r.tim]; if (t && !r.sub) t.kepala.push(r); });
+    tims.forEach(function (t) {
+      t.kepala = t.kepala.map(function (r, i) { return [r, i]; }).sort(function (a, b) {
+        var ua = TIM_KEPALA_URUT[a[0].peran], ub = TIM_KEPALA_URUT[b[0].peran];
+        return (ua == null ? 2 : ua) - (ub == null ? 2 : ub) || a[1] - b[1];
+      }).map(function (x) { return x[0]; });
     });
     return tims;
   }
@@ -3116,7 +3125,7 @@
   /* ---------- Bagan hierarki tim kerja (SVG) ---------- */
   function renderTimBagan() {
     var d = S.tim, wrap = clear($('timBaganWrap')); if (!d || !d.rows.length) return;
-    var tims = timGroups(d.rows), F = 'Inter, Arial, sans-serif';
+    var tims = timGroups(d.rows, d.lowong), F = 'Inter, Arial, sans-serif';
     var COLW = 330, GAP = 22, PAD = 24, n = tims.length, W = PAD * 2 + n * COLW + (n - 1) * GAP;
     var ROW = 30, STC = { 'PNS': '#0069F6', 'PPPK': '#E8730C', 'Alih Daya': '#7A5AF8' };
     var svg = sv('svg', { xmlns: SVGNS, 'font-family': F, role: 'img', 'aria-label': 'Bagan hierarki tim kerja' });
@@ -3153,10 +3162,12 @@
       y += 46;
       t.kepala.forEach(function (k) {
         line(cx, y, cx, y + 10); y += 10;
-        g.appendChild(sv('rect', { x: x + 14, y: y, width: COLW - 28, height: 46, rx: 8, fill: '#FFF1C7', stroke: '#E6D9A8' }));
-        T(cx, y + 14, k.peran.toUpperCase(), { anchor: 'middle', size: 9, bold: true, fill: '#0069F6' });
-        T(cx, y + 28, cut(k.nama, 44), { anchor: 'middle', size: 11, bold: true });
-        T(cx, y + 40, cut([k.jabatan, k.gol].filter(Boolean).join(' · '), 56), { anchor: 'middle', size: 9.5, fill: '#5c5c5c' });
+        var rc = { x: x + 14, y: y, width: COLW - 28, height: 46, rx: 8, fill: k.lowong ? '#FFFBEF' : '#FFF1C7', stroke: k.lowong ? '#C9B87A' : '#E6D9A8' };
+        if (k.lowong) rc['stroke-dasharray'] = '5 4';
+        g.appendChild(sv('rect', rc));
+        T(cx, y + 14, (k.peran + (k.lowong ? ' ' + t.nama.replace(/^(Tim Kerja|Subbagian)\s+/i, '') : '')).toUpperCase(), { anchor: 'middle', size: 9, bold: true, fill: '#0069F6' });
+        T(cx, y + 28, k.lowong ? 'Belum ditetapkan' : cut(k.nama, 44), { anchor: 'middle', size: 11, bold: !k.lowong, fill: k.lowong ? '#8a8a8a' : '#0F0F0F' });
+        T(cx, y + 40, cut(k.lowong ? (k.jabatan || 'Jabatan lowong') : [k.jabatan, k.gol].filter(Boolean).join(' · '), 56), { anchor: 'middle', size: 9.5, fill: '#5c5c5c' });
         y += 46;
       });
       var spineX = x + 10, spineTop = y, lastMid = y;
@@ -3389,10 +3400,12 @@
       return out;
     };
     var head = function (r, label) {
+      if (r.lowong) return h('div', { class: 'tim-head' }, h('div', {}, h('div', { class: 'tim-role', text: label || r.peran }), h('b', { class: 'muted', text: 'Belum ditetapkan' }),
+        h('div', { class: 'unit-split', text: r.jabatan || 'Jabatan lowong' }), h('div', {}, h('span', { class: 'st kurang', text: 'lowong' }))), editBtn(r));
       return h('div', { class: 'tim-head' }, h('div', {}, h('div', { class: 'tim-role', text: label || r.peran }), h('b', { text: r.nama }), ndNote(r),
         h('div', { class: 'unit-split', text: [r.jabatan, showNip ? r.nip : '', r.gol].filter(Boolean).join(' · ') }), h('div', {}, flag(r))), editBtn(r));
     };
-    timGroups(rows).forEach(function (t) {
+    timGroups(rows, !q && !f ? d.lowong : []).forEach(function (t) {
       var card = h('div', { class: 'card tim-card' },
         h('div', { class: 'card-h' }, h('div', {}, h('h3', { style: 'margin:0', text: t.nama }), h('div', { class: 'hint', text: timCountText(d.rows.filter(function (r) { return r.tim === t.nama; })) }))),
         t.kepala.map(function (r) { return head(r); }));
@@ -3430,14 +3443,15 @@
       gol: inp(r ? r.gol : pre ? pre.gol : '', { maxlength: 20, placeholder: 'mis. III/b, IX, Alih Daya' }), ket: inp(r ? r.ket : '', { maxlength: 120, placeholder: 'mis. Tubel' }) };
     var peran = h('select', {}, d.peranList.map(function (x) { return h('option', { value: x, text: x }); })); peran.value = r ? r.peran : 'Anggota';
     var full = { style: 'grid-column:1/-1' }, err = h('div', { class: 'msg err hidden' });
-    openModal([h('h3', { text: r ? 'Ubah penempatan: ' + r.nama : 'Tambah anggota tim kerja' }),
+    openModal([h('h3', { text: r ? 'Ubah penempatan: ' + (r.nama || r.peran + ' (lowong)') : 'Tambah anggota tim kerja' }),
       h('datalist', { id: 'dlTim' }, tims.map(function (x) { return h('option', { value: x }); })), h('datalist', { id: 'dlSub' }, subs.map(function (x) { return h('option', { value: x }); })),
       h('div', { class: 'form-2' }, h('label', full, 'Tim kerja / subbagian', f.tim), h('label', full, 'Sub-tim (PJ / fungsi)', f.sub), h('label', {}, 'Peran', peran), h('label', {}, 'Kelas jabatan', f.kelas),
-        h('label', full, 'Jabatan', f.jabatan), h('label', full, 'Nama', f.nama), h('label', {}, 'NIP', f.nip), h('label', {}, 'Golongan', f.gol), h('label', full, 'Keterangan', f.ket)), err,
+        h('label', full, 'Jabatan', f.jabatan), h('label', full, 'Nama (kosongkan bila jabatan ketua/kepala masih lowong)', f.nama), h('label', {}, 'NIP', f.nip), h('label', {}, 'Golongan', f.gol), h('label', full, 'Keterangan', f.ket)), err,
       h('div', { class: 'row end' },
         r ? h('button', { class: 'btn ghost', style: 'margin-right:auto', text: 'Hapus dari tim', onclick: function () {
-          confirmModal('Hapus ' + r.nama, [h('p', { text: r.nama + ' akan dihapus dari ' + r.tim + (r.sub ? ' / ' + r.sub : '') + '.' })], 'Hapus', function () {
-            loading(true); withToken('apiDeleteTimAnggota', r.id).then(function () { toast(r.nama + ' dihapus dari tim kerja.'); loadTim(); })
+          var nm = r.nama || ('Jabatan ' + r.peran + ' (lowong)');
+          confirmModal('Hapus ' + nm, [h('p', { text: nm + ' akan dihapus dari ' + r.tim + (r.sub ? ' / ' + r.sub : '') + '.' })], 'Hapus', function () {
+            loading(true); withToken('apiDeleteTimAnggota', r.id).then(function () { toast(nm + ' dihapus dari tim kerja.'); loadTim(); })
               .catch(function (e) { toast(e.message); }).finally(function () { loading(false); });
           }, true);
         } }) : null,
@@ -3462,6 +3476,7 @@
     return [h('label', {}, 'Nomor nota dinas', f.nomor), h('div', { class: 'row' }, h('label', {}, 'Tanggal', f.tanggal), h('label', {}, 'Berlaku mulai', f.berlaku)),
       h('label', {}, 'Perihal', f.perihal), h('label', {}, 'Mencabut', f.mencabut)];
   }
+  $('btnTimAdd').addEventListener('click', function () { if (S.tim) timForm(null); });
   $('btnTimMeta').addEventListener('click', function () {
     var f = timMetaFields(S.tim && S.tim.meta), err = h('div', { class: 'msg err hidden' });
     openModal([h('h3', { text: 'Dasar penempatan tim kerja' })].concat(timMetaLabels(f), [err,
@@ -3532,9 +3547,9 @@
         h('div', {}, h('div', { class: 'rp-title', text: 'Susunan Tim Kerja' }), h('div', { class: 'rp-sub', text: 'Direktorat Pembelajaran dan Kemahasiswaan' }),
           h('div', { class: 'rp-sub', text: m.nomor ? 'Nota Dinas Nomor ' + m.nomor + (m.tanggal ? ', ' + m.tanggal : '') + (m.berlaku ? ' · berlaku ' + m.berlaku : '') : '' })),
         h('div', { class: 'rp-meta' }, h('div', { class: 'rp-conf', text: 'INTERNAL' }), h('div', { text: 'Dicetak oleh ' + by }), h('div', { text: at }))));
-      timGroups(d.rows).forEach(function (t) {
+      timGroups(d.rows, d.lowong).forEach(function (t) {
         wrap.appendChild(h('h2', { text: t.nama + ' (' + timCountText(t.rows) + ')' }));
-        t.kepala.forEach(function (r) { wrap.appendChild(h('p', { class: 'rp-lead', text: r.peran + ': ' + r.nama + ' — ' + r.jabatan + (showNip && r.nip ? ' · ' + r.nip : '') + (r.gol ? ' · ' + r.gol : '') })); });
+        t.kepala.forEach(function (r) { wrap.appendChild(h('p', { class: 'rp-lead', text: r.peran + ': ' + (r.lowong ? 'belum ditetapkan (lowong)' : r.nama) + (r.jabatan ? ' — ' + r.jabatan : '') + (showNip && r.nip ? ' · ' + r.nip : '') + (r.gol ? ' · ' + r.gol : '') })); });
         t.subs.forEach(function (sb) {
           wrap.appendChild(h('h3', { class: 'rp-subh', text: sb.nama + ' (' + timCountText(sb.all) + ')' + (sb.pj.length ? ' — PJ: ' + sb.pj.map(function (r) { return r.nama; }).join(', ') : '') }));
           wrap.appendChild(h('table', {}, h('thead', {}, h('tr', {}, ['No', 'Jabatan', 'Kelas', 'Nama', showNip ? 'NIP' : null, 'Gol.', 'Ket.'].filter(Boolean).map(function (x) { return h('th', { text: x }); }))),

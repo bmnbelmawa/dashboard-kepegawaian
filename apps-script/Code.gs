@@ -1157,6 +1157,7 @@ function apiReviewProfil(token, id, action, fields) {
 var TIM_SHEET = 'TIM_KERJA', TIM_META_SHEET = 'TIM_KERJA_META', TIM_ARSIP_SHEET = 'TIM_KERJA_ARSIP';
 var TIM_FIELDS = ['id', 'tim', 'sub', 'peran', 'jabatan', 'kelas', 'nama', 'nip', 'gol', 'ket', 'urut', 'diubah_oleh', 'waktu'];
 var TIM_PERAN = ['Ketua Tim Kerja', 'Kepala Subdirektorat', 'Kepala Subbagian', 'Penanggung Jawab', 'Anggota'];
+var TIM_LOWONG_OK = ['Ketua Tim Kerja', 'Kepala Subdirektorat', 'Kepala Subbagian'];
 var TIM_META_KEYS = ['nomor', 'tanggal', 'berlaku', 'perihal', 'mencabut'];
 
 function timSheet_() {
@@ -1175,7 +1176,7 @@ function getTimRows_() {
   var sh = db_().getSheetByName(TIM_SHEET); if (!sh) return [];
   var v = sh.getDataRange().getValues(), out = [];
   for (var i = 1; i < v.length; i++) {
-    if (!v[i][0] || !v[i][6]) continue;
+    if (!v[i][0] || (!v[i][6] && !v[i][1])) continue;
     var o = { _row: i + 1 }; TIM_FIELDS.forEach(function (f, j) { o[f] = v[i][j] instanceof Date ? fmtDateTime_(v[i][j]) : String(v[i][j] == null ? '' : v[i][j]); });
     o.urut = Number(o.urut) || i; out.push(o);
   }
@@ -1200,7 +1201,8 @@ function cleanTimRow_(d) {
   var o = { tim: str('tim', 120), sub: str('sub', 160), peran: str('peran', 40) || 'Anggota', jabatan: tidyJab_(str('jabatan', 150)), kelas: str('kelas', 3).replace(/\D/g, ''),
     nama: str('nama', 120), nip: String(d.nip == null ? '' : d.nip).replace(/[^\d•]/g, ''), gol: str('gol', 20), ket: str('ket', 120) };
   if (!o.tim) throw userErr_('Nama tim kerja wajib diisi.');
-  if (!o.nama) throw userErr_('Nama pegawai wajib diisi.');
+  // jabatan pimpinan tim (ketua/kepala) boleh dibiarkan lowong: nama dikosongkan
+  if (!o.nama && (o.sub || TIM_LOWONG_OK.indexOf(o.peran) < 0)) throw userErr_('Nama pegawai wajib diisi (hanya jabatan ketua/kepala tim tanpa sub-tim yang boleh lowong).');
   if (TIM_PERAN.indexOf(o.peran) < 0) throw userErr_('Peran tidak valid: ' + o.peran);
   if (o.kelas && (Number(o.kelas) < 1 || Number(o.kelas) > 17)) throw userErr_('Kelas jabatan 1–17.');
   return o;
@@ -1239,8 +1241,13 @@ function apiGetTimKerja(token) {
       }
       return null;
     };
-    var used = {};
-    var rows = getTimRows_().map(function (t) {
+    var used = {}, all = getTimRows_();
+    // jabatan lowong (tanpa nama) tidak dihitung sebagai pegawai
+    var lowong = all.filter(function (t) { return !t.nama; }).map(function (t) {
+      return { id: t.id, tim: t.tim, sub: t.sub, peran: t.peran, jabatan: t.jabatan, kelas: t.kelas, ket: t.ket, nama: '', nip: '', gol: '', lowong: true, nipValid: true, terdata: false,
+        diubah: (t.diubah_oleh || '') + (t.waktu ? ' · ' + t.waktu : '') };
+    });
+    var rows = all.filter(function (t) { return !!t.nama; }).map(function (t) {
       var m = match(t), p = m && m.p;
       if (p && p.nip) used[p.nip] = 1; else if (p) used['@' + normNama_(p.nama)] = 1;
       var nip = p && p.nip ? p.nip : t.nip;
@@ -1265,7 +1272,7 @@ function apiGetTimKerja(token) {
     audit_(s.u, 'LIHAT_TIM_KERJA', rows.length + ' baris');
     var pimpinan = recs.filter(function (r) { return !r._purna && (r.jenis_jabatan === 'JPT' || /^direktur\b/i.test(String(r.jabatan || '').trim())); })
       .map(function (r) { return { nama: r.nama, jabatan: r.jabatan ? jabFull_(r) : 'Direktur' }; });
-    return { meta: getTimMeta_(), rows: rows, belum: belum, pimpinan: pimpinan, nominatif: recs.filter(function (r) { return !r._purna; }).length,
+    return { meta: getTimMeta_(), rows: rows, lowong: lowong, belum: belum, pimpinan: pimpinan, nominatif: recs.filter(function (r) { return !r._purna; }).length,
       canEdit: PETA_EDITORS.indexOf(s.r) >= 0, masked: mask, nipHidden: hideNip, peranList: TIM_PERAN };
   });
 }
@@ -1283,7 +1290,7 @@ function apiSaveTimAnggota(token, d) {
       var row = [old ? old.id : 'tk-' + randomToken_().slice(0, 10), o.tim, o.sub, o.peran, o.jabatan, o.kelas, o.nama, o.nip, o.gol, o.ket, String(urut), s.u, new Date()];
       if (old) sh.getRange(old._row, 1, 1, row.length).setValues([row]); else sh.appendRow(row);
     } finally { lock.releaseLock(); }
-    audit_(s.u, id ? 'UBAH_TIM_KERJA' : 'TAMBAH_TIM_KERJA', o.nama + ' → ' + o.tim + (o.sub ? ' / ' + o.sub : '') + ' (' + o.peran + ')');
+    audit_(s.u, id ? 'UBAH_TIM_KERJA' : 'TAMBAH_TIM_KERJA', (o.nama || '(lowong)') + ' → ' + o.tim + (o.sub ? ' / ' + o.sub : '') + ' (' + o.peran + ')');
     return true;
   });
 }
@@ -1294,7 +1301,7 @@ function apiDeleteTimAnggota(token, id) {
     try {
       var r = getTimRows_().filter(function (x) { return x.id === String(id || ''); })[0];
       if (!r) throw userErr_('Data anggota tidak ditemukan.');
-      nama = r.nama; timSheet_().deleteRow(r._row);
+      nama = r.nama || ('(lowong) ' + r.peran + ' ' + r.tim); timSheet_().deleteRow(r._row);
     } finally { lock.releaseLock(); }
     audit_(s.u, 'HAPUS_TIM_KERJA', nama);
     return true;
