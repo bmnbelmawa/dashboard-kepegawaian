@@ -10,7 +10,7 @@
   <meta name="robots" content="noindex, nofollow">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,500..900&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=6a0c63b31c">
+  <link rel="stylesheet" href="styles.css?v=f5c64d2587">
 </head>
 <body>
   <!-- ===================== LOGIN ===================== -->
@@ -263,7 +263,7 @@
           <div class="msg warn hidden" id="bkMap" style="margin-top:4px"></div>
         </div>
         <div class="kpis" id="bkKpis"></div>
-        <div class="seg" id="bkSeg" style="margin:0 0 14px"><button data-v="ringkas" class="active" type="button">Ringkasan per PJ</button><button data-v="grafik" type="button">Grafik</button><button data-v="kegiatan" type="button">Daftar program &amp; kegiatan</button><button data-v="abk" type="button">ABK (kebutuhan pegawai)</button><button data-v="resume" type="button">Resume</button><button data-v="peta" type="button">ABK vs Peta Jabatan</button><button data-v="jenis" type="button">Per Jenis Jabatan</button><button data-v="metode" type="button">Metode</button></div>
+        <div class="seg" id="bkSeg" style="margin:0 0 14px"><button data-v="ringkas" class="active" type="button">Ringkasan per PJ</button><button data-v="grafik" type="button">Grafik</button><button data-v="kegiatan" type="button">Daftar program &amp; kegiatan</button><button data-v="abk" type="button">ABK (kebutuhan pegawai)</button><button data-v="resume" type="button">Resume</button><button data-v="penataan" type="button">Penataan Tim</button><button data-v="peta" type="button">ABK vs Peta Jabatan</button><button data-v="jenis" type="button">Per Jenis Jabatan</button><button data-v="metode" type="button">Metode</button></div>
         <div id="bkRingkas">
           <div class="card">
             <div class="card-h"><div><h3 style="margin:0">Beban kerja per penanggung jawab substansi</h3><div class="hint" id="bkRingkasNote"></div></div></div>
@@ -310,6 +310,7 @@
           <div class="card"><h3 style="margin-top:0">Proporsi ideal dibandingkan proporsi eksisting</h3><div class="hint">Porsi beban kerja (Σ jam kerja) tiap PJ dibandingkan porsi pegawai efektifnya, di antara PJ substansi</div><div class="legend-row" id="bkLegend5"></div><div class="chart-box" id="bkChart5"></div></div>
         </div>
         <div id="bkResume" class="hidden"><div class="card" id="bkResumeBody"></div></div>
+        <div id="bkPenataan" class="hidden"><div class="card" id="bkPenataanBody"></div></div>
         <div id="bkPeta" class="hidden"><div class="card" id="bkPetaBody"></div></div>
         <div id="bkJenis" class="hidden"><div class="card" id="bkJenisBody"></div></div>
         <div id="bkMetode" class="hidden">
@@ -561,6 +562,6 @@
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.js"
     integrity="sha384-dug+JxfBvklEQdJ4AYuBBAIScUz0bVN73xpy273gcAwHjb3qI0fXmuYNaNfdyYJG" crossorigin="anonymous"></script>
   <script src="config.js?v=e227ca5885"></script>
-  <script src="app.js?v=7f1cd1441c"></script>
+  <script src="app.js?v=d66d8011e6"></script>
 </body>
 </html>

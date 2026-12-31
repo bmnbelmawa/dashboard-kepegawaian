@@ -64,6 +64,8 @@ Tab **Beban Kerja** menganalisis beban kerja setiap penanggung jawab (PJ) substa
 
 Menu tambahan di Beban Kerja: **Resume** (rumusan hasil analisis otomatis, salin/cetak PDF), **ABK vs Peta Jabatan** (per jabatan: formasi K, eksisting B, alokasi ideal ABK, dan kesimpulan prioritas/beban tinggi/kurang formasi/kandidat redistribusi), dan **Per Jenis Jabatan** (fungsional, pelaksana, struktural, alih daya: ringkasan, komposisi per unit, daftar jabatan).
 
+**Penataan Tim** (Beban Kerja): rekomendasi otomatis dari ABK dan susunan tim kerja — pemecahan PJ yang melampaui rentang kendali (usulan PJ baru), pengisian ketua tim lowong atau pembentukan tim kerja baru, penggabungan PJ kecil berbeban rendah, PJ fungsi di Subbagian Tata Usaha, pemerataan pegawai pelaksana antar-PJ, dan susunan usulan; kandidat bersifat indikatif dan disembunyikan untuk peran Pimpinan. Ambang rentang kendali di konstanta `BKP` (App.html).
+
 ## Struktur menu Layanan Kepegawaian
 
 Menu **Layanan Kepegawaian** (ADMIN & PENGELOLA) memiliki submenu: *Data pegawai* — Daftar Nominatif, Tugas Belajar, Impor Data (khusus ADMIN); *Layanan* — KGB, Kenaikan Pangkat, Satyalancana, Pensiun, Usulan & Status, Ulang Tahun. Panel lama Kelengkapan Data, Jabatan & Kelas, Data Pribadi, dan Status Kedudukan digabung ke Daftar Nominatif (filter kelengkapan/jabatan/kedudukan dan kolom Kelengkapan data).

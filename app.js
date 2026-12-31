@@ -2294,8 +2294,9 @@
       tile('PJ substansi', fmt(A.subs.length), fmt(A.subs.reduce(function (a, u) { return a + u.ef; }, 0)) + ' pegawai efektif'),
       tile('Beban tinggi', fmt(nT), 'indeks ≥ ' + fmt(A.hi, 2), nT ? 'status-warn' : ''), tile('Beban rendah', fmt(nR), 'indeks ≤ ' + fmt(A.lo, 2))]);
     document.querySelectorAll('#bkSeg button').forEach(function (b) { b.classList.toggle('active', b.getAttribute('data-v') === S.bkView); });
-    ['ringkas', 'grafik', 'kegiatan', 'abk', 'resume', 'peta', 'jenis', 'metode'].forEach(function (v) { show($('bk' + v.charAt(0).toUpperCase() + v.slice(1)), S.bkView === v); });
+    ['ringkas', 'grafik', 'kegiatan', 'abk', 'resume', 'penataan', 'peta', 'jenis', 'metode'].forEach(function (v) { show($('bk' + v.charAt(0).toUpperCase() + v.slice(1)), S.bkView === v); });
     if (S.bkView === 'resume') renderBkResume(A);
+    if (S.bkView === 'penataan') renderBkPenataan(A);
     if (S.bkView === 'peta') renderBkPeta(A);
     if (S.bkView === 'jenis') renderBkJenis(A);
     if (S.bkView === 'ringkas') renderBkRingkas(A);
@@ -2660,6 +2661,269 @@
       h('h4', { text: 'Daftar jabatan per jenis' }), h('div', { class: 'tbl-wrap' }, t3)]);
   }
   /** Resume: rumusan hasil analisis dalam bentuk butir. */
+  /* ===== REKOMENDASI PENATAAN TIM KERJA =====
+     Disusun dari ABK (proporsi ideal) dan susunan tim kerja. Ambang rentang kendali dapat disesuaikan di BKP. */
+  var BKP = { pecahPj: 10, spanPj: 8, timMax: 25, pjPerKetua: 4, spanKasubbag: 10, fungsiMin: 3, gabungMax: 3 };
+  var BKP_NAMA = [[/wirausaha/i, 'Kewirausahaan Mahasiswa'], [/kreativitas|minat,? (dan )?bakat/i, 'Kreativitas, Minat, dan Bakat Mahasiswa', 'talenta'],
+    [/seni|budaya|olahraga/i, 'Prestasi Seni, Budaya, dan Olahraga', 'talenta'], [/sains|riset/i, 'Prestasi Sains dan Riset', 'talenta'],
+    [/administrasi akademik|ijazah|legalisir/i, 'Layanan Administrasi Akademik'], [/ratifikasi|konvensi|kerangka kualifikasi/i, 'Kerangka Kualifikasi dan Rekognisi Internasional'],
+    [/tracer|penelusuran lulusan/i, 'Penelusuran Lulusan'], [/uji kompetensi/i, 'Uji Kompetensi'], [/kedokteran|kesehatan/i, 'Standar Pendidikan Kedokteran dan Kesehatan'],
+    [/spmi|sistem penjaminan mutu/i, 'Sistem Penjaminan Mutu Internal'], [/\brpl\b|rekognisi pembelajaran/i, 'Rekognisi Pembelajaran Lampau'], [/internasional/i, 'Pembelajaran Internasional'],
+    [/disabilitas|inklusif/i, 'Pendidikan Inklusif'], [/kekerasan|ppkpt|satgas/i, 'Pencegahan dan Penanganan Kekerasan'], [/kurikulum/i, 'Kurikulum'], [/digital/i, 'Teknologi Pembelajaran Digital'],
+    [/organisasi|pemberdayaan masyarakat/i, 'Organisasi dan Pengabdian Mahasiswa']];
+  function bkpSum(a, f) { return a.reduce(function (s, x) { return s + (f ? f(x) : x); }, 0); }
+  function bkpTema(it) { var t = [it.program, it.ro, it.kegiatan].join(' '); return BKP_NAMA.filter(function (p) { return p[0].test(t); })[0] || null; }
+  function bkpKunci(it) { if (it._nama) return it._nama; var hit = bkpTema(it); return hit ? hit[1] : String(it.program || it.ro || it.kode_ro || '').slice(0, 60); }
+  function bkpKata(s) { return bkNorm(s).split(' ').filter(function (w) { return w.length > 3 && w !== 'mahasiswa'; }); }
+  var BKP_INTL = /luar negeri|internasional|asing|konversi/i;
+  /** RO layanan dengan banyak jenis layanan dirinci per komponen (mis. "... meliputi A, B, C, serta D"). */
+  function bkpKomponen(it) {
+    var t = String(it.kegiatan || ''), i = t.search(/meliputi|terdiri atas|antara lain/i); if (i < 0) return null;
+    var parts = t.slice(i).replace(/^(meliputi|terdiri atas|antara lain)\s*:?\s*/i, '').replace(/\.$/, '').split(/,\s*(?:serta\s+|dan\s+)?|\s+serta\s+/).map(function (x) { return x.trim(); }).filter(Boolean);
+    if (parts.length < 3) return null;
+    var label = function (x) { var m = x.match(/\(([A-Z]{2,8})\)/); return m ? m[1] : x.replace(/^layanan\s+/i, '').split(' ').slice(0, 3).join(' '); };
+    var intl = parts.filter(function (x) { return BKP_INTL.test(x); }), dom = parts.filter(function (x) { return !BKP_INTL.test(x); });
+    if (!intl.length || !dom.length) return null;
+    var j = bkNum(it.jam_kerja);
+    return [{ kode_ro: it.kode_ro + ' (' + dom.map(label).join(', ') + ')', jam_kerja: j * dom.length / parts.length, _nama: bkpKunci(it), _intl: false },
+      { kode_ro: it.kode_ro + ' (' + intl.map(label).join(', ') + ')', jam_kerja: j * intl.length / parts.length, _nama: 'Penyetaraan dan Rekognisi Internasional', _intl: true }];
+  }
+  /** Bagi kegiatan satu PJ menjadi dua kelompok tematik dengan jam seimbang. */
+  function bkpBelah(items) {
+    var tot = bkpSum(items, function (it) { return bkNum(it.jam_kerja); }) || 1, dom = items.slice().sort(function (a, b) { return bkNum(b.jam_kerja) - bkNum(a.jam_kerja); })[0];
+    if (dom && bkNum(dom.jam_kerja) / tot > 0.7) { var kp = bkpKomponen(dom); if (kp) items = items.filter(function (it) { return it !== dom; }).concat(kp); }
+    var kl = {}, ord = [];
+    items.forEach(function (it) {
+      var tm = bkpTema(it), k = it._intl ? 'intl' : (tm && tm[2]) || (BKP_INTL.test([it.program, it.ro].join(' ')) && items.some(function (x) { return x._intl; }) ? 'intl' : bkpKunci(it));
+      if (!kl[k]) { kl[k] = { nama: [], items: [], jam: 0 }; ord.push(kl[k]); }
+      var nm = bkpKunci(it); if (kl[k].nama.indexOf(nm) < 0) kl[k].nama.push(nm); kl[k].items.push(it); kl[k].jam += bkNum(it.jam_kerja);
+    });
+    ord.sort(function (a, b) { return b.jam - a.jam; });
+    var G = [{ items: [], jam: 0, nama: [] }, { items: [], jam: 0, nama: [] }];
+    ord.forEach(function (c) { var g = G[0].jam <= G[1].jam ? G[0] : G[1]; g.items = g.items.concat(c.items); g.jam += c.jam; g.nama = g.nama.concat(c.nama.filter(function (n) { return g.nama.indexOf(n) < 0; })); });
+    G.forEach(function (g) { var n = g.nama.filter(function (x) { return x !== 'Penyetaraan dan Rekognisi Internasional' || g.nama.length === 1; }); if (n.length < g.nama.length && !/internasional/i.test(n.join(' '))) n.unshift('Penyetaraan Internasional');
+      g.list = n; g.nama = n.length > 1 ? n.slice(0, -1).join(', ') + ' serta ' + n[n.length - 1] : (n[0] || ''); });
+    return G;
+  }
+  function bkpLevel(j) { j = j || ''; return /ahli utama/i.test(j) ? 5 : /ahli madya/i.test(j) ? 4 : /ahli muda/i.test(j) ? 3 : /ahli pertama|penyelia/i.test(j) ? 2 : /mahir|terampil/i.test(j) ? 1.5 : 1; }
+  function bkpGol(g) {
+    var m = String(g || '').match(/^(IV|III|II|I)\/([a-e])/i); if (m) return ({ I: 1, II: 2, III: 3, IV: 4 })[m[1].toUpperCase()] * 10 + 'abcde'.indexOf(m[2].toLowerCase());
+    var R = { I: 1, II: 2, III: 3, IV: 4, V: 5, VI: 6, VII: 7, VIII: 8, IX: 9, X: 10, XI: 11, XII: 12, XIII: 13 }, p = R[String(g || '').toUpperCase()];
+    return p ? 20 + p : 0; // golongan PPPK
+  }
+  /** Kandidat indikatif: ASN efektif yang belum memimpin, diurutkan menurut jenjang jabatan, kelas, golongan. */
+  function bkpKandidat(rows, termasukPj) {
+    return rows.filter(function (r) { return r.status !== 'Alih Daya' && bkEfektif(r) && (r.peran === 'Anggota' || (termasukPj && r.peran === 'Penanggung Jawab')); })
+      .sort(function (a, b) { return bkpLevel(b.jabatan) - bkpLevel(a.jabatan) || (Number(b.kelas) || 0) - (Number(a.kelas) || 0) || bkpGol(b.gol) - bkpGol(a.gol); }).slice(0, 3);
+  }
+  function bkpBulat(list, valFn, total) {
+    var base = list.map(function (u) { var v = Math.max(0, valFn(u)); return { u: u, f: Math.floor(v), r: v - Math.floor(v) }; });
+    var sisa = total - bkpSum(base, function (b) { return b.f; });
+    base.slice().sort(function (a, b) { return b.r - a.r; }).forEach(function (b, i) { if (i < sisa) b.f++; });
+    base.forEach(function (b) { b.u._target = b.f; });
+  }
+  function bkpBisaDialihkan(r) { return bkEfektif(r) && r.peran === 'Anggota' && !BK_JF_RE.test(r.jabatan || ''); }
+  function bkpJabSaran(rows) {
+    var c = {}; rows.filter(bkpBisaDialihkan).forEach(function (r) { var j = r.status === 'Alih Daya' ? 'Tenaga alih daya' : (r.jabatan || '—'); c[j] = (c[j] || 0) + 1; });
+    return Object.keys(c).sort(function (a, b) { return c[b] - c[a]; }).slice(0, 2).map(function (k) { return k + ' (' + c[k] + ')'; }).join(', ');
+  }
+  /** Pemerataan bilangan bulat: penerima terbesar dulu, donor dari tim yang sama diutamakan; hanya pelaksana/alih daya yang dialihkan. */
+  function bkpMutasi(units) {
+    var don = units.filter(function (u) { return u.ef > u._target; }).map(function (u) { return { u: u, give: Math.min(u.ef - u._target, u.rows.filter(bkpBisaDialihkan).length) }; });
+    var rec = units.filter(function (u) { return u._target > u.ef; }).map(function (u) { return { u: u, need: u._target - u.ef }; }).sort(function (a, b) { return b.need - a.need; });
+    var out = [];
+    rec.forEach(function (r) {
+      while (r.need > 0) {
+        var pool = don.filter(function (d) { return d.give > 0; }); if (!pool.length) break;
+        pool.sort(function (a, b) { return b.give - a.give; });
+        var d = pool.filter(function (x) { return x.u.tim === r.u.tim; })[0] || pool[0], n = Math.min(d.give, r.need);
+        d.give -= n; r.need -= n;
+        var ex = out.filter(function (o) { return o.dari === d.u && o.ke === r.u; })[0]; if (ex) ex.n += n; else out.push({ dari: d.u, ke: r.u, n: n });
+      }
+      r.u._kurang = r.need;
+    });
+    out.forEach(function (o) { o.jab = bkpJabSaran(o.dari.rows); });
+    return out;
+  }
+  function bkPenataan(A) {
+    var P = { mutasi: [], pjBaru: [], gabung: [], ketua: [], tims: [], tu: null, usulan: [] };
+    var T = S.bkTim || { rows: [] }, subs = A.subs.filter(function (u) { return u.ef > 0; });
+    if (!subs.some(function (u) { return u.jam; })) { P.kosong = true; return P; }
+    bkpBulat(subs, function (u) { return u.jam ? u.alokasi : u.ef; }, bkpSum(subs, function (u) { return u.ef; }));
+    P.mutasi = bkpMutasi(subs);
+    // 1) PJ dengan alokasi/anggota besar dan lebih dari satu tema kegiatan dipecah
+    subs.forEach(function (u) {
+      var besar = Math.max(u.ef, u._target); if (besar < BKP.pecahPj || u.items.length < 2) return;
+      var G = bkpBelah(u.items); if (!G[1].items.length) return;
+      var kw = bkpKata(u.nama), sk = G.map(function (g) { var w = bkpKata(g.nama); return w.filter(function (x) { return kw.indexOf(x) >= 0; }).length; });
+      var iLama = sk[0] === sk[1] ? (G[0].jam >= G[1].jam ? 0 : 1) : (sk[0] > sk[1] ? 0 : 1), lama = G[iLama], baru = G[1 - iLama], tot = (lama.jam + baru.jam) || 1;
+      var nBaru = Math.max(2, Math.round(u._target * baru.jam / tot)), nLama = Math.max(2, u._target - nBaru);
+      P.pjBaru.push({ u: u, lama: { nama: lama.nama, list: lama.list, items: lama.items, jam: lama.jam, n: nLama }, baru: { nama: baru.nama, list: baru.list, items: baru.items, jam: baru.jam, n: nBaru }, kandidat: bkpKandidat(u.rows) });
+    });
+    var dipecah = function (u) { return P.pjBaru.filter(function (p) { return p.u === u; })[0]; };
+    // 2) PJ kecil berbeban rendah dalam satu tim dapat digabung
+    var timList = []; subs.forEach(function (u) { if (timList.indexOf(u.tim) < 0) timList.push(u.tim); });
+    timList.forEach(function (t) {
+      var kecil = subs.filter(function (u) { return u.tim === t && !dipecah(u) && u.status === 'Rendah'; }).sort(function (a, b) { return a._target - b._target; });
+      if (kecil.length >= 2 && kecil[0]._target <= BKP.gabungMax && kecil[0]._target + kecil[1]._target <= BKP.spanPj)
+        P.gabung.push({ tim: t, units: [kecil[0], kecil[1]], n: kecil[0]._target + kecil[1]._target });
+    });
+    var digabung = function (u) { return P.gabung.filter(function (g) { return g.units.indexOf(u) >= 0; })[0]; };
+    // 3) tim kerja: rentang kendali ketua, jabatan ketua lowong, tim kerja baru
+    timList.forEach(function (t) {
+      var us = subs.filter(function (u) { return u.tim === t; }), rowsT = T.rows.filter(function (r) { return r.tim === t; });
+      var kepala = rowsT.filter(function (r) { return !r.sub; }), low = (T.lowong || []).filter(function (r) { return r.tim === t && !r.sub; });
+      var nPj = us.length + P.pjBaru.filter(function (p) { return p.u.tim === t; }).length - P.gabung.filter(function (g) { return g.tim === t; }).length;
+      var target = bkpSum(us, function (u) { return u._target; }) + kepala.length;
+      var o = { nama: t, n: rowsT.length, ef: bkpSum(us, function (u) { return u.ef; }) + kepala.filter(bkEfektif).length, target: target, nPjNow: us.length, nPj: nPj,
+        jam: bkpSum(us, function (u) { return u.jam; }), kepala: kepala, low: low, catatan: [] };
+      o.pJam = A.subTotJ ? o.jam / A.subTotJ : 0; o.pEf = A.subTotE ? bkpSum(us, function (u) { return u.ef; }) / A.subTotE : 0;
+      P.tims.push(o);
+      low.forEach(function (l) {
+        var struk = kepala.filter(function (r) { return /^Kepala/.test(r.peran); })[0];
+        P.ketua.push({ jenis: 'isi', tim: t, jabatan: l.peran + ' ' + t.replace(/^Tim Kerja /, ''), kandidat: bkpKandidat(rowsT, true),
+          alasan: 'Jabatan masih lowong.' + (struk ? ' ' + struk.peran + ' berperan pada tingkat strategis dan pembinaan; ketua tim mengoordinasikan ' + nPj + ' PJ secara operasional.' : '') });
+        o.catatan.push(l.peran + ' lowong');
+      });
+      if (target > BKP.timMax || nPj > BKP.pjPerKetua) {
+        var sp = P.pjBaru.filter(function (p) { return p.u.tim === t; }).sort(function (a, b) { return b.u._target - a.u._target; })[0];
+        var pindah = sp ? [sp.u] : us.slice().sort(function (a, b) { return b._target - a._target; }).slice(0, Math.ceil(us.length / 2));
+        var nB = bkpSum(pindah, function (u) { return u._target; }) + 1;
+        var nmB = sp ? 'Tim Kerja ' + sp.u.nama.replace(/ dan /, ', ').replace(/,([^,]*)$/, ', dan$1').replace(/, dan dan/, ', dan') : 'Tim Kerja ' + t.replace(/^Tim Kerja /, '') + ' II';
+        P.ketua.push({ jenis: 'baru', tim: t, timBaru: nmB, pindah: pindah, n: nB, sisa: target - nB + 1, kandidat: bkpKandidat([].concat.apply([], pindah.map(function (u) { return u.rows; })), true),
+          alasan: 'Bila alokasi ideal dipenuhi, ' + t + ' menjadi ±' + target + ' pegawai dengan ' + nPj + ' PJ (batas rentang kendali: ' + BKP.timMax + ' pegawai / ' + BKP.pjPerKetua + ' PJ per ketua).' });
+        o.catatan.push('melampaui rentang kendali ketua');
+        pindah.forEach(function (u) { u._timBaru = nmB; });
+      }
+    });
+    // 4) Subbagian Tata Usaha: koordinator/PJ fungsi
+    if (A.tuF && A.tuF.F.length) {
+      var F = A.tuF.F.filter(function (f) { return f.n > 0; }).map(function (f) { return { nama: f.nama, tim: BK_TU, ef: f.ef, n: f.n, rows: f.rows, alokasi: f.alokasi, jam: f.jam }; });
+      bkpBulat(F, function (f) { return f.jam ? f.alokasi : f.ef; }, bkpSum(F, function (f) { return f.ef; }));
+      var tuRows = T.rows.filter(function (r) { return r.tim === BK_TU; }), kas = tuRows.filter(function (r) { return !r.sub; });
+      var adaPj = tuRows.some(function (r) { return r.peran === 'Penanggung Jawab'; }), direct = adaPj ? 0 : tuRows.length - kas.length;
+      var U = { mutasi: bkpMutasi(F), F: F, direct: direct, adaPj: adaPj, pj: [] };
+      if (direct > BKP.spanKasubbag) {
+        var grp = F.map(function (f) { return { nama: [f.nama], f: [f], n: f._target }; });
+        grp.sort(function (a, b) { return a.n - b.n; });
+        for (var i = 0; i < grp.length; i++) {
+          var g = grp[i]; if (!g || g.n >= BKP.fungsiMin) continue;
+          var mitra = grp.filter(function (x) { return x && x !== g && x.n + g.n <= BKP.spanPj; }).sort(function (a, b) { return a.n - b.n; })[0];
+          if (mitra) { mitra.nama = g.nama.concat(mitra.nama); mitra.f = g.f.concat(mitra.f); mitra.n += g.n; grp[i] = null; }
+        }
+        grp.filter(Boolean).forEach(function (g) {
+          var nama = g.nama.length > 1 ? g.nama.slice(0, -1).join(', ') + ' serta ' + g.nama[g.nama.length - 1] : g.nama[0];
+          var bagi = g.n >= BKP.pecahPj && / dan /.test(nama) && g.nama.length === 1 ? nama.split(' dan ') : null;
+          U.pj.push({ nama: nama, n: g.n, gabung: g.nama.length > 1, bagi: bagi, kandidat: bkpKandidat([].concat.apply([], g.f.map(function (f) { return f.rows; }))) });
+        });
+      }
+      P.tu = U;
+    }
+    // 5) susunan usulan
+    subs.forEach(function (u) {
+      var tim = u._timBaru || u.tim, sp = dipecah(u), gb = digabung(u);
+      if (sp) {
+        P.usulan.push({ tim: tim, unit: 'PJ ' + sp.lama.nama, status: 'Lingkup disesuaikan (PJ saat ini)', now: u.ef, target: sp.lama.n });
+        P.usulan.push({ tim: tim, unit: 'PJ ' + sp.baru.nama, status: 'PJ baru', now: 0, target: sp.baru.n, baru: true });
+      } else if (gb) {
+        if (gb.units[0] === u) P.usulan.push({ tim: tim, unit: 'PJ ' + gb.units.map(function (x) { return x.nama; }).join(' dan '), status: 'Penggabungan 2 PJ', now: bkpSum(gb.units, function (x) { return x.ef; }), target: gb.n });
+      } else P.usulan.push({ tim: tim, unit: 'PJ ' + u.nama, status: u._target > u.ef ? 'Diperkuat' : u._target < u.ef ? 'Sumber pemerataan' : 'Tetap', now: u.ef, target: u._target });
+    });
+    if (P.tu) P.tu.F.forEach(function (f) { P.usulan.push({ tim: BK_TU, unit: 'Fungsi ' + f.nama, status: f._target > f.ef ? 'Diperkuat' : f._target < f.ef ? 'Sumber pemerataan' : 'Tetap', now: f.ef, target: f._target }); });
+    var ordT = []; P.usulan.forEach(function (r) { if (ordT.indexOf(r.tim) < 0) ordT.push(r.tim); });
+    P.usulan.sort(function (a, b) { return ordT.indexOf(a.tim) - ordT.indexOf(b.tim); });
+    return P;
+  }
+  function bkpKandTxt(k) { if (S.user && S.user.role === 'PIMPINAN') return 'nama tidak ditampilkan untuk peran Pimpinan'; return k.length ? k.map(function (r) { return r.nama + ' (' + [r.jabatan, r.gol].filter(Boolean).join(' · ') + ')'; }).join('; ') : 'belum ada ASN yang memenuhi — pertimbangkan penugasan dari unit lain'; }
+  function bkpRoTxt(items) { return items.map(function (it) { return it.kode_ro; }).filter(function (v, i, a) { return a.indexOf(v) === i; }).join(', '); }
+  /** Isi rekomendasi sebagai elemen; dipakai di layar dan cetak. */
+  function bkpIsi(A, P, cetak) {
+    var out = [], sec = function (t, kids) { out.push(h('h4', { class: 'bkp-h', text: t })); out = out.concat(kids); };
+    var li = function (b, txt, sub) { return h('li', {}, b ? h('b', { text: b }) : null, txt ? ' ' + txt : '', sub || null); };
+    var nb = P.ketua.filter(function (k) { return k.jenis === 'baru'; }), ni = P.ketua.filter(function (k) { return k.jenis === 'isi'; });
+    var nMut = bkpSum(P.mutasi, function (m) { return m.n; }) + (P.tu ? bkpSum(P.tu.mutasi, function (m) { return m.n; }) : 0);
+    out.push(h('div', { class: 'bkp-kpis' }, [['PJ baru', P.pjBaru.length + (P.tu ? P.tu.pj.length : 0), P.pjBaru.length + ' substansi' + (P.tu && P.tu.pj.length ? ' · ' + P.tu.pj.length + ' fungsi TU' : '')],
+      ['Ketua tim kerja', nb.length + ni.length, (nb.length ? nb.length + ' tim baru' : '') + (nb.length && ni.length ? ' · ' : '') + (ni.length ? ni.length + ' jabatan lowong' : '') || 'tidak ada perubahan'],
+      ['Penggabungan PJ', P.gabung.length, P.gabung.length ? 'PJ kecil berbeban rendah' : 'tidak ada'], ['Pemerataan pegawai', nMut, 'pegawai pelaksana/alih daya']].map(function (k) {
+      return h('div', { class: 'kpi' }, h('div', { class: 'k-label', text: k[0] }), h('div', { class: 'k-val', text: fmt(k[1]) }), h('div', { class: 'k-sub', text: k[2] }));
+    })));
+    // kondisi per tim
+    sec('1. Kondisi tim kerja saat ini', [h('div', { class: 'tbl-wrap' }, h('table', { class: 'tbl bk-tbl' }, h('thead', {}, h('tr', {}, ['Tim kerja', 'Pegawai (efektif)', 'PJ', 'Porsi beban ABK', 'Porsi pegawai', 'Pegawai ideal*', 'Pimpinan tim', 'Catatan'].map(function (x) { return h('th', { text: x }); }))),
+      h('tbody', {}, P.tims.map(function (t) {
+        return h('tr', {}, h('td', { text: t.nama }), h('td', { class: 'num', text: t.n + ' (' + t.ef + ')' }), h('td', { class: 'num', text: t.nPjNow }), h('td', { class: 'num', text: pctTxt(t.pJam * 100) }), h('td', { class: 'num', text: pctTxt(t.pEf * 100) }),
+          h('td', { class: 'num', text: '±' + t.target }), h('td', { text: t.kepala.map(function (r) { return r.peran; }).concat(t.low.map(function (r) { return r.peran + ' (lowong)'; })).join(', ') || '—' }),
+          h('td', { text: t.catatan.join('; ') || (t.target < t.ef ? 'sumber pemerataan' : t.target > t.ef ? 'perlu penguatan' : 'seimbang') }));
+      }).concat(P.tu ? [h('tr', {}, h('td', { text: BK_TU }), h('td', { class: 'num', text: String(bkpSum(P.tu.F, function (f) { return f.n; }) + 1) }), h('td', { class: 'num', text: P.tu.adaPj ? '' : '0' }), h('td', { colspan: 3, class: 'muted', text: 'dinilai terpisah (dukungan manajemen)' }),
+        h('td', { text: 'Kepala Subbagian' }), h('td', { text: P.tu.direct > BKP.spanKasubbag ? P.tu.direct + ' pegawai melapor langsung ke Kepala Subbagian' : '' }))] : [])))),
+      h('div', { class: 'hint', text: '* Pegawai ideal = proporsi beban ABK × jumlah pegawai efektif PJ substansi saat ini, ditambah pimpinan tim; jumlah total tetap, hanya penyebarannya yang berubah.' })]);
+    // PJ baru
+    var pjL = P.pjBaru.map(function (p) {
+      return li('Pecah PJ ' + p.u.nama + ' (' + p.u.tim.replace(/^Tim Kerja /, '') + ').', 'Saat ini ' + p.u.ef + ' pegawai efektif menangani ' + p.u.nRO + ' RO / ' + p.u.nKeg + ' kegiatan (' + fmt(p.u.jam) + ' jam ABK, ' + pctTxt(p.u.pIdeal * 100) + ' beban PJ substansi); alokasi ideal ±' + p.u._target + ' pegawai, melampaui rentang kendali satu PJ (±' + BKP.spanPj + ').',
+        h('ul', {}, h('li', {}, h('b', { text: 'PJ ' + p.lama.nama }), ' — dipimpin PJ saat ini; RO ' + bkpRoTxt(p.lama.items) + ' (' + fmt(p.lama.jam) + ' jam) · ±' + p.lama.n + ' pegawai.'),
+          h('li', {}, h('b', { text: 'PJ baru: ' + p.baru.nama }), ' — RO ' + bkpRoTxt(p.baru.items) + ' (' + fmt(p.baru.jam) + ' jam) · ±' + p.baru.n + ' pegawai.'),
+          [p.lama, p.baru].filter(function (g) { return g.n > BKP.spanPj && g.list && g.list.length > 1; }).map(function (g) { return h('li', { text: 'PJ ' + g.nama + ' masih ±' + g.n + ' pegawai; bila beban terkonfirmasi, dapat dibagi lagi menjadi PJ ' + g.list.join(' dan PJ ') + '.' }); }),
+          h('li', { class: 'muted', text: 'Kandidat PJ baru (indikatif): ' + bkpKandTxt(p.kandidat) + '.' })));
+    });
+    if (P.tu) P.tu.pj.forEach(function (g) {
+      pjL.push(li('PJ Fungsi ' + g.nama + ' (Subbagian Tata Usaha).', '±' + g.n + ' pegawai' + (g.gabung ? '; fungsi kecil digabung agar rentang kendali memadai' : '') + (g.bagi ? '; bila beban tetap tinggi dapat dibagi menjadi ' + g.bagi.join(' dan ') : '') + '.',
+        h('ul', {}, h('li', { class: 'muted', text: 'Kandidat (indikatif): ' + bkpKandTxt(g.kandidat) + '.' }))));
+    });
+    if (P.tu && P.tu.pj.length) pjL.unshift(li('Subbagian Tata Usaha belum memiliki PJ fungsi:', P.tu.direct + ' pegawai melapor langsung ke Kepala Subbagian (batas wajar ±' + BKP.spanKasubbag + '). Usulkan ' + P.tu.pj.length + ' PJ fungsi berikut.'));
+    sec('2. Usulan jabatan penanggung jawab (PJ) baru', [pjL.length ? h('ol', { class: 'bkp-list' }, pjL) : h('p', { class: 'muted', text: 'Tidak ada PJ yang melampaui rentang kendali.' })]);
+    // ketua
+    var kL = P.ketua.map(function (k) {
+      if (k.jenis === 'isi') return li('Isi jabatan ' + k.jabatan + '.', k.alasan, h('ul', {}, h('li', { class: 'muted', text: 'Kandidat (indikatif): ' + bkpKandTxt(k.kandidat) + '.' })));
+      return li('Bentuk ' + k.timBaru + ' dengan Ketua Tim Kerja baru.', k.alasan, h('ul', {}, h('li', { text: 'Dipindahkan ke tim baru: ' + k.pindah.map(function (u) { var sp = P.pjBaru.filter(function (p) { return p.u === u; })[0]; return sp ? 'PJ ' + sp.lama.nama + ' dan PJ ' + sp.baru.nama : 'PJ ' + u.nama; }).join('; ') + ' (±' + k.n + ' pegawai termasuk ketua).' }),
+        h('li', { text: k.tim + ' tetap dengan PJ lainnya (±' + k.sisa + ' pegawai termasuk ketua).' }), h('li', { class: 'muted', text: 'Kandidat ketua (indikatif): ' + bkpKandTxt(k.kandidat) + '.' })));
+    });
+    sec('3. Usulan ketua tim kerja', [kL.length ? h('ol', { class: 'bkp-list' }, kL) : h('p', { class: 'muted', text: 'Rentang kendali seluruh ketua tim masih memadai dan tidak ada jabatan ketua yang lowong.' })]);
+    if (P.gabung.length) sec('4. Penggabungan PJ', [h('ol', { class: 'bkp-list' }, P.gabung.map(function (g) {
+      return li('Pertimbangkan penggabungan PJ ' + g.units.map(function (u) { return u.nama; }).join(' dan ') + '.', 'Keduanya berbeban rendah (indeks ' + g.units.map(function (u) { return fmt(u.indeks, 2); }).join(' dan ') + '; alokasi ideal ±' + g.n + ' pegawai bersama). Pegawai selebihnya menjadi sumber pemerataan.');
+    }))]);
+    var mutTbl = function (M, ket) {
+      return M.length ? h('div', { class: 'tbl-wrap' }, h('table', { class: 'tbl bk-tbl' }, h('thead', {}, h('tr', {}, ['Dari', 'Ke', 'Jumlah', 'Jabatan yang dapat dialihkan (tersedia)'].map(function (x) { return h('th', { text: x }); }))),
+        h('tbody', {}, M.map(function (m) { return h('tr', {}, h('td', { text: (ket || '') + m.dari.nama }), h('td', { text: (ket || '') + m.ke.nama }), h('td', { class: 'num', text: String(m.n) }), h('td', { text: m.jab || '—' })); })))) : h('p', { class: 'muted', text: 'Tidak ada pemerataan yang diperlukan.' });
+    };
+    var kurang = A.subs.filter(function (u) { return u._kurang > 0; });
+    sec((P.gabung.length ? '5' : '4') + '. Pemerataan pegawai antar-PJ substansi', [mutTbl(P.mutasi),
+      h('div', { class: 'hint', text: 'Hanya pegawai pelaksana dan alih daya (bukan PJ/ketua) yang diusulkan dialihkan; jabatan fungsional mengikuti bidang keahliannya. Laksanakan bertahap.' + (kurang.length ? ' Kekurangan yang belum tertutup: ' + kurang.map(function (u) { return u.nama + ' ±' + u._kurang; }).join(', ') + ' — dipenuhi melalui usulan formasi atau tenaga pendukung.' : '') })]);
+    if (P.tu) sec((P.gabung.length ? '6' : '5') + '. Subbagian Tata Usaha', [mutTbl(P.tu.mutasi, 'Fungsi '), h('div', { class: 'hint', text: 'Dihitung dari jam ABK per fungsi (termasuk tugas rutin di luar RO bila sudah ditambahkan).' })]);
+    var n0 = P.gabung.length ? 7 : 6; if (!P.tu) n0--;
+    sec(n0 + '. Susunan usulan', [h('div', { class: 'tbl-wrap' }, h('table', { class: 'tbl bk-tbl' }, h('thead', {}, h('tr', {}, ['Tim kerja', 'Unit', 'Usulan', 'Pegawai efektif', 'Target'].map(function (x) { return h('th', { text: x }); }))),
+      h('tbody', {}, P.usulan.map(function (r, i) {
+        return h('tr', { class: r.baru ? 'bkp-baru' : '' }, h('td', { text: i && P.usulan[i - 1].tim === r.tim ? '' : r.tim }), h('td', { text: r.unit }), h('td', { text: r.status }), h('td', { class: 'num', text: String(r.now) }),
+          h('td', { class: 'num', text: String(r.target) + (r.target !== r.now ? ' (' + (r.target > r.now ? '+' : '') + (r.target - r.now) + ')' : '') }));
+      }))))]);
+    sec((n0 + 1) + '. Tahapan dan catatan', [h('ol', { class: 'bkp-list' }, [
+      li('Tahap 1 — validasi.', 'Bahas norma waktu dan volume kegiatan ABK bersama setiap PJ, ketua tim, dan Kepala Subdirektorat; perbarui data di menu Daftar program & kegiatan sehingga rekomendasi ini ikut menyesuaikan.'),
+      li('Tahap 2 — penetapan penugasan.', 'Tetapkan PJ baru, ketua tim, dan penggabungan melalui revisi nota dinas tim kerja; perbarui menu Tim Kerja.'),
+      li('Tahap 3 — pemerataan pegawai.', 'Alihkan pegawai pelaksana secara bertahap (mis. separuh pada semester pertama) dengan memperhatikan kompetensi dan minat pegawai.'),
+      li('Tahap 4 — formasi.', 'Kekurangan yang tidak tertutup oleh pemerataan diusulkan melalui kebutuhan formasi (lihat menu ABK vs Peta Jabatan).'),
+      li('Catatan.', 'Bila kandidat ketua berasal dari PJ, jabatan PJ yang ditinggalkan perlu diisi kembali. Kandidat disusun otomatis dari jenjang jabatan, kelas, dan golongan sebagai bahan pertimbangan pimpinan — bukan penilaian kinerja atau kompetensi. Ambang rentang kendali: ' + BKP.spanPj + ' pegawai per PJ, ' + BKP.timMax + ' pegawai dan ' + BKP.pjPerKetua + ' PJ per ketua tim, ' + BKP.spanKasubbag + ' bawahan langsung untuk Kepala Subbagian.')
+    ])]);
+    return out;
+  }
+  function renderBkPenataan(A) {
+    var P = bkPenataan(A), box = clear($('bkPenataanBody'));
+    var head = h('div', { class: 'card-h' }, h('div', {}, h('h3', { style: 'margin:0', text: 'Rekomendasi penataan tim kerja' }),
+      h('div', { class: 'hint', text: 'Disusun otomatis dari analisis beban kerja (ABK) dan susunan tim kerja · ' + new Date().toLocaleDateString('id-ID', { dateStyle: 'long' }) })),
+      P.kosong ? null : h('div', { class: 'row' }, h('button', { type: 'button', class: 'btn primary sm', text: 'Cetak PDF', onclick: function () { bkpPrint(A, P); } })));
+    if (P.kosong) { append(box, [head, h('div', { class: 'na', text: 'Jam kerja ABK belum diisi. Lengkapi melalui menu ABK › Estimasi jam kerja agar rekomendasi dapat disusun.' })]); return; }
+    append(box, [head, h('div', { class: 'msg warn', text: 'Bahan pembahasan, bukan keputusan. Angka ABK masih berupa estimasi yang perlu divalidasi oleh setiap PJ.' })].concat(bkpIsi(A, P)));
+  }
+  function bkpPrint(A, P) {
+    var by = (S.user && (S.user.nama || S.user.username)) || '', at = new Date().toLocaleString('id-ID', { dateStyle: 'long', timeStyle: 'short' });
+    loading(true);
+    withToken('apiLogReport', 'pdf', { names: true, filter: 'Rekomendasi penataan tim kerja' }).then(function () {
+      var area = clear($('printArea'));
+      area.appendChild(h('div', { class: 'rp bkp-print' }, h('div', { class: 'rp-head' }, h('div', {}, h('div', { class: 'rp-title', text: 'Rekomendasi Penataan Tim Kerja' }), h('div', { class: 'rp-sub', text: ((S.meta && S.meta.satker) || 'Direktorat Pembelajaran dan Kemahasiswaan') + ' · berdasarkan analisis beban kerja dan susunan tim kerja' })),
+        h('div', { class: 'rp-meta' }, h('div', { class: 'rp-conf', text: 'RAHASIA' }), h('div', { text: 'Dicetak oleh ' + by }), h('div', { text: at }))),
+        h('div', {}, bkpIsi(A, P, true)), h('div', { class: 'rp-foot', text: 'RAHASIA — bahan pembahasan internal, bukan keputusan. Dicetak oleh ' + by + ', ' + at + '.' })));
+      document.body.classList.add('printing');
+      var done = function () { document.body.classList.remove('printing'); clear($('printArea')); window.removeEventListener('afterprint', done); };
+      window.addEventListener('afterprint', done); setTimeout(function () { window.print(); }, 150);
+    }).catch(function (e) { toast(e.message); }).finally(function () { loading(false); });
+  }
   function bkResumeData(A) {
     var d = S.bk, m = d.meta, k = A.jamKal, R = [], sub = function (t, items) { R.push({ t: t, items: items.filter(Boolean) }); };
     var totPagu = d.items.reduce(function (a, it) { return a + bkNum(it.pagu); }, 0), subPagu = A.subs.reduce(function (a, u) { return a + u.pagu; }, 0);
